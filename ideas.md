@@ -1,0 +1,59 @@
+# TF2 Forge — Ideas & Status Tracker
+
+A unified sandbox and creator toolkit for experimenting with **Team Fortress 2** — starting with **base TF2** (maps, props, VScript, weapons, bots, hosting) and optionally expanding into **TF2 SDK (C++)** modding.
+
+## Status Legend
+
+- `[ ] Planned` — Backlog / not started
+- `[-] Exploring` — Designing or prototyping
+- `[~] In Progress` — Actively being built
+- `[x] Done` — Working end-to-end
+
+---
+
+## Capability Roadmap (Sorted Easiest → Hardest)
+
+### Tier 1 — Easy (Core Foundations & Pipelines)
+
+| # | Idea | Scope | Status | Notes |
+|---|---|---|---|---|
+| 1 | **Asset & VPK Explorer / Catalog** | Base TF2 | `[ ] Planned` | Index local `.vpk` files so tools know all base TF2 props (`.mdl`), textures (`.vmt`), sounds, and particles. |
+| 2 | **Programmatic Map Builder & 1-Click Compiler** | Base TF2 | `[ ] Planned` | Generate `.vmf` maps from code (brushes, rooms, ramps, lighting, skybox, gamemodes, base props) and compile via `vbsp` → `vvis` → `vrad` → `bspzip`. |
+| 3 | **Custom Textures, Decals, Skyboxes & Sound Packs** | Base TF2 | `[ ] Planned` | Generate/convert custom `.vtf`/`.vmt` via `vtex.exe`, plus custom hitsounds, killsounds, announcer lines, and ambient audio packed into `.bsp`. |
+| 4 | **Local Server Hosting & RCON Controller** | Base TF2 | `[ ] Planned` | Launch maps via listen server or SteamCMD Dedicated Server, control cvars/maps/bots over RCON, auto-generate `.nav` meshes, and stream console logs. |
+| 5 | **Custom TF2 HUDs & Server Config Presets** | Base TF2 | `[ ] Planned` | Generate minimal HUDs (`.res`), training configs, and custom rulesets (low-gravity, MGE/1v1, instant respawn, class limits). |
+
+---
+
+### Tier 2 — Medium (Gameplay, Custom Content & Tooling)
+
+| # | Idea | Scope | Status | Notes |
+|---|---|---|---|---|
+| 6 | **In-Map Scripting via TF2 VScript (Squirrel)** | Base TF2 | `[ ] Planned` | Embed `.nut` scripts for hazards, doors/elevators, traps, wave spawners, boss mechanics, custom HUD timers, and scripted events. |
+| 7 | **Custom Weapons (VScript / SourceMod)** | Base TF2 | `[ ] Planned` | Modify weapon attributes (`AddAttribute`), custom projectiles, alt-fire abilities, and cooldowns in vanilla TF2 (VScript) or full weapon plugins via SourceMod. |
+| 8 | **Tiered Bots (Multiple Intelligence Levels)** | Base TF2 | `[ ] Planned` | Built-in `tf_bot` (`easy`/`normal`/`hard`/`expert`) + `.nav` hints, MvM `.pop` custom robot templates/waves, and VScript custom bot/boss state machines. |
+| 9 | **Custom 3D Objects / Props** | Base TF2 | `[ ] Planned` | Procedurally generate `.smd` meshes + collision hulls + `.qc` + textures, compile to `.mdl` via `studiomdl.exe`, and pack into maps via `bspzip.exe`. |
+| 10 | **Custom Gamemode Engine** | Base TF2 | `[ ] Planned` | Build custom VScript gamemodes: Zombie Survival, Boss Fight (VSH-style), Gun Game, Pyro Dodgeball, Tower Defense, Parkour/Jump Timer, Prop Hunt. |
+| 11 | **Procedural / Seed-Based Map Generator** | Base TF2 | `[ ] Planned` | Generate balanced symmetrical Arena / KOTH / MGE / Jump maps from a seed or JSON blueprint and compile in one command. |
+| 12 | **2D/3D Web Map & Nav-Mesh Previewer** | Tooling | `[ ] Planned` | Local browser UI to inspect `.vmf` layouts, sightlines, entity I/O connections, and `.nav` meshes before compiling. |
+| 13 | **Automated Map Playtesting & Demo Analytics** | Tooling | `[ ] Planned` | Run bot-vs-bot matches, parse live logs / `.dem` replays, and plot kill heatmaps, RED vs BLU win rates, choke-point stats, and weapon balance. |
+
+---
+
+### Tier 3 — Hard (C++ SDK, Advanced AI & Visual Polish)
+
+| # | Idea | Scope | Status | Notes |
+|---|---|---|---|---|
+| 14 | **TF2 SDK C++ Modding & Modded Hosting** | TF2 SDK | `[ ] Planned` | Clone Source SDK 2013 MP (TF2 SDK), install MSVC + SDK Base, compile custom `client.dll`/`server.dll` for true native C++ weapons, classes, and game rules. |
+| 15 | **Custom NextBot C++ AI / External AI Bots** | TF2 SDK / Bridge | `[ ] Planned` | Subclass `CTFBot`/`NextBot` in C++ or bridge server state to an external Python AI (behavior trees, tactical planner, LLM squad commander) for distinct skill tiers. |
+| 16 | **High-Detail Artistic TF2 Maps** | Base TF2 / Hammer | `[ ] Planned` | Iterate on visual detailing, organic cliff displacements, Spytech/industrial prop dressing, and lighting polish using screenshots + Hammer refinement. |
+
+---
+
+### Tier 4 — Very Hard (Deep Engine / Art / ML Research)
+
+| # | Idea | Scope | Status | Notes |
+|---|---|---|---|---|
+| 17 | **Custom Animated First-Person Weapon Viewmodels** | Base TF2 / SDK | `[ ] Planned` | Custom 3D weapon modeling, skeletal rigging, and draw/fire/reload animations (easier to start by kitbashing/reskinning existing viewmodels). |
+| 18 | **Custom Source Engine Shaders (HLSL)** | TF2 SDK | `[ ] Planned` | Custom material/post-processing shaders compiled with `shadercompile.exe` and integrated into an SDK mod. |
+| 19 | **Reinforcement Learning (RL) Bots via Self-Play** | TF2 SDK / ML | `[ ] Planned` | Train neural bot policies across headless/multi-instance TF2 rollouts. |

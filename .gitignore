@@ -1,0 +1,25 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets
+.env
+.env.*
+
+# Python / Node
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+
+# Build & Source Engine compile intermediates
+build/
+dist/
+*.log
+*.prt
+*.lin
+*.vmx
+*.bsp.bak
