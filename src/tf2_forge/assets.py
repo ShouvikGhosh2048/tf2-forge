@@ -229,12 +229,16 @@ class AssetCatalog:
         ext: str | None = None,
         prefix: str | None = None,
         source: str | None = None,
+        shader: str | None = None,
         use_regex: bool = False,
         limit: int | None = 50,
     ) -> tuple[list[AssetEntry], int]:
         """Search catalog entries. Returns `(matched_slice, total_matches)`."""
         norm_kind = kind.lower() if kind else None
         norm_ext = ext.lstrip(".").lower() if ext else None
+        norm_shader = shader.strip().lower() if shader else None
+        if norm_shader and norm_ext is None:
+            norm_ext = "vmt"
         norm_prefix = _normalize_virtual_path(prefix) if prefix else None
         norm_source = source.lower() if source else None
 
@@ -270,6 +274,17 @@ class AssetCatalog:
                     continue
             elif terms:
                 if not all(t in key for t in terms):
+                    continue
+
+            if norm_shader is not None:
+                if entry.extension != "vmt":
+                    continue
+                try:
+                    raw = entry.read_bytes()
+                    parsed = parse_vmt_text(raw.decode("utf-8", errors="replace"))
+                except (OSError, ValueError):
+                    continue
+                if (parsed.get("shader") or "").lower() != norm_shader:
                     continue
 
             matches.append(entry)

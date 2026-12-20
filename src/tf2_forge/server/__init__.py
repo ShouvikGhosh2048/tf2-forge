@@ -1,5 +1,65 @@
-"""Local TF2 game launcher and hot-reload controller."""
+"""Local TF2 game launcher, hot-reload controller, and camera capture."""
 
+from tf2_forge.server.capture import (
+    CameraPose,
+    CaptureResult,
+    DirectorStation,
+    PayloadRunResult,
+    VideoCaptureResult,
+    capture_current,
+    capture_flythrough_video,
+    capture_payload_run,
+    capture_payload_surround,
+    capture_realtime_video,
+    capture_shot,
+    capture_startmovie_video,
+    compute_look_at_angles,
+    extract_map_track_points,
+    linear_flythrough_waypoints,
+    orbit_waypoints,
+    path_flythrough_waypoints,
+    plan_director_cameras,
+    tf2_hijack_lock,
+)
+from tf2_forge.server.controller import (
+    PlayerActionResult,
+    PlayerWalkResult,
+    get_player_pose,
+    player_join,
+    player_move,
+    player_walk_to,
+    test_spawn_exit,
+)
 from tf2_forge.server.launcher import LaunchResult, is_tf2_running, launch_or_reload_map
 
-__all__ = ["LaunchResult", "is_tf2_running", "launch_or_reload_map"]
+__all__ = [
+    "CameraPose",
+    "CaptureResult",
+    "DirectorStation",
+    "LaunchResult",
+    "PayloadRunResult",
+    "PlayerActionResult",
+    "PlayerWalkResult",
+    "VideoCaptureResult",
+    "capture_current",
+    "capture_flythrough_video",
+    "capture_payload_run",
+    "capture_payload_surround",
+    "capture_realtime_video",
+    "capture_shot",
+    "capture_startmovie_video",
+    "compute_look_at_angles",
+    "extract_map_track_points",
+    "get_player_pose",
+    "is_tf2_running",
+    "launch_or_reload_map",
+    "linear_flythrough_waypoints",
+    "orbit_waypoints",
+    "path_flythrough_waypoints",
+    "plan_director_cameras",
+    "player_join",
+    "player_move",
+    "player_walk_to",
+    "test_spawn_exit",
+    "tf2_hijack_lock",
+]

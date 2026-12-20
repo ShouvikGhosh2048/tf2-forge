@@ -16,7 +16,7 @@ from tf2_forge.maps import MapBuilder, VMFMap
 
 
 def build() -> VMFMap:
-    m = MapBuilder(skyname="sky_badlands_01")
+    m = MapBuilder(skyname="sky_upward")
 
     # Outer playable courtyard sealed with world brushes (2816 x 1280 x 640 HU)
     m.add_skybox_shell(
@@ -28,9 +28,11 @@ def build() -> VMFMap:
     )
     m.add_sun(origin=(0, 0, 512), pitch=-55, yaw=135)
 
-    # Perimeter courtyard walls (256 HU tall, open to sky above)
-    m.add_box((-1408, -640, 0), (1408, -608, 256), material="BRICK/BRICKWALL001A", label="south_wall")
-    m.add_box((-1408, 608, 0), (1408, 640, 256), material="BRICK/BRICKWALL001A", label="north_wall")
+    # Perimeter courtyard cliff walls (Upward-style desert rockwall, open to sky above)
+    m.add_box((-1408, -640, 0), (1408, -608, 256), material="NATURE/ROCKWALL001", label="south_wall")
+    m.add_box((-1408, 608, 0), (1408, 640, 256), material="NATURE/ROCKWALL001", label="north_wall")
+    m.add_box((-1408, -608, 0), (-1376, 608, 256), material="NATURE/ROCKWALL001", label="west_wall")
+    m.add_box((1376, -608, 0), (1408, 608, 256), material="NATURE/ROCKWALL001", label="east_wall")
 
     # Parameterized RED (-X) and BLU (+X) spawn rooms with resupply & protected doorways
     m.add_spawn_room(

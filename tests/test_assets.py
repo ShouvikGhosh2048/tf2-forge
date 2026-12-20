@@ -119,10 +119,17 @@ class TestAssetCatalogAndInspectors(unittest.TestCase):
             self.assertIsNotNone(catalog.get("maps/koth_test.bsp"))
             self.assertIsNotNone(catalog.get("tools/toolsnodraw"))
 
-            # Multi-term search
+            # Multi-term search & shader filter
             hits, total = catalog.search("2fort crate", kind="model")
             self.assertEqual(total, 1)
             self.assertEqual(hits[0].path, "models/props_2fort/miningcrate001.mdl")
+
+            lg_hits, lg_total = catalog.search("", shader="LightmappedGeneric")
+            self.assertEqual(lg_total, 2)
+            self.assertEqual({h.path for h in lg_hits}, {"materials/concrete/wall01.vmt", "materials/tools/toolsnodraw.vmt"})
+            ug_hits, ug_total = catalog.search("", shader="unlitgeneric")
+            self.assertEqual(ug_total, 1)
+            self.assertEqual(ug_hits[0].path, "materials/custom_tex/neon.vmt")
 
             # Tree browsing
             mat_nodes = catalog.tree("materials")

@@ -11,6 +11,7 @@ from typing import Sequence
 
 from tf2_forge import __version__
 from tf2_forge.assets import ASSET_KIND_BY_EXT, AssetCatalog, inspect_asset
+from tf2_forge.bsp import extract_bsp_palette
 from tf2_forge.config import TF2Install, find_tf2_install
 from tf2_forge.maps.builder import load_map_script
 from tf2_forge.maps.compiler import CompileProfile, compile_map
@@ -18,6 +19,26 @@ from tf2_forge.maps.validate import (
     Diagnostic,
     validate_vmf_assets,
     validate_vmf_structure,
+)
+from tf2_forge.server.capture import (
+    capture_current,
+    capture_flythrough_video,
+    capture_payload_run,
+    capture_payload_surround,
+    capture_realtime_video,
+    capture_shot,
+    capture_startmovie_video,
+    extract_map_track_points,
+    linear_flythrough_waypoints,
+    orbit_waypoints,
+    path_flythrough_waypoints,
+)
+from tf2_forge.server.controller import (
+    VALID_CLASSES,
+    player_join,
+    player_move,
+    player_walk_to,
+    test_spawn_exit,
 )
 from tf2_forge.server.launcher import BOT_DIFFICULTY_VALUE, launch_or_reload_map
 
@@ -145,6 +166,7 @@ def cmd_assets_search(args: argparse.Namespace) -> int:
         ext=args.ext,
         prefix=args.prefix,
         source=args.source,
+        shader=args.shader,
         use_regex=args.regex,
         limit=limit,
     )
@@ -358,6 +380,63 @@ def cmd_assets_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_assets_from_map(args: argparse.Namespace) -> int:
+    install, catalog, elapsed = _load_catalog(args)
+    raw_target = args.map
+    candidate = Path(raw_target)
+    if candidate.is_file():
+        bsp_path = candidate
+    else:
+        name = raw_target if raw_target.lower().endswith(".bsp") else f"{raw_target}.bsp"
+        bsp_path = install.maps_dir / name
+
+    palette = extract_bsp_palette(
+        bsp_path,
+        catalog=catalog,
+        query=args.query,
+        include_tools=args.include_tools,
+        include_packed=args.include_packed,
+    )
+    limit = None if args.limit == 0 else args.limit
+
+    if args.json:
+        payload = palette.to_dict(limit=limit)
+        payload["load_seconds"] = round(elapsed, 3)
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    print(f"Map Palette: {palette.map_name} (VBSP v{palette.version}, loaded in {elapsed:.2f}s)")
+    print(f"  Skybox : {palette.skyname or '(none)'}")
+    if palette.sun:
+        print(
+            "  Sun    : "
+            + ", ".join(f"{k}={v}" for k, v in palette.sun.items())
+        )
+
+    def _show_section(title: str, items: list[str]) -> None:
+        shown = items if limit is None else items[:limit]
+        print(f"\n{title} ({len(items)}):")
+        if not shown:
+            print("  (none)")
+            return
+        for item in shown:
+            print(f"  {item}")
+        if len(items) > len(shown):
+            print(f"  ... showing {len(shown)} of {len(items)} (use --limit 0 for all)")
+
+    _show_section("Brush Materials (LightmappedGeneric)", palette.brush_materials)
+    _show_section("Static Props (.mdl)", palette.static_props)
+    if palette.blend_materials:
+        _show_section("Displacement Blend Materials (WorldVertexTransition)", palette.blend_materials)
+    if palette.skipped_packed_materials or palette.skipped_packed_props:
+        print(
+            f"\nNote: skipped {palette.skipped_packed_materials} map-packed material(s) and "
+            f"{palette.skipped_packed_props} map-packed prop(s) not in mounted TF2 VPKs "
+            "(pass --include-packed to view them)."
+        )
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # `maps` & `play` commands
 # ---------------------------------------------------------------------------
@@ -514,6 +593,8 @@ def cmd_play(args: argparse.Namespace) -> int:
         difficulty=args.difficulty,
         cheats=args.cheats,
         windowed=not args.fullscreen,
+        width=args.width,
+        height=args.height,
         insecure=args.insecure,
     )
 
@@ -536,6 +617,378 @@ def cmd_play(args: argparse.Namespace) -> int:
     if launch_res.diagnostics:
         _print_diagnostics(launch_res.diagnostics)
     return 0
+
+
+# ---------------------------------------------------------------------------
+# `capture` commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_capture_current(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    res = capture_current(
+        install,
+        out_path=args.out,
+        no_hud=args.no_hud,
+        quality=args.quality,
+        timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print("[FAIL] Could not capture current view:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+
+    print(f"[OK] Captured current view -> {res.image_path}")
+    if res.observed_pose:
+        print(
+            f"     Observed (getpos): pos={res.observed_pose.pos} "
+            f"angles={res.observed_pose.angles}"
+        )
+    else:
+        print(f"     Pose metadata: {res.metadata_status}")
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+def cmd_capture_shot(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    pos = (args.pos[0], args.pos[1], args.pos[2])
+    look_at = (args.look_at[0], args.look_at[1], args.look_at[2]) if args.look_at else None
+    angles = (args.angles[0], args.angles[1], args.angles[2]) if args.angles else None
+
+    res = capture_shot(
+        install,
+        pos=pos,
+        look_at=look_at,
+        angles=angles,
+        out_path=args.out,
+        no_hud=not args.keep_hud,
+        quality=args.quality,
+        settle_seconds=args.settle,
+        timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print("[FAIL] Could not capture shot:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+
+    print(f"[OK] Captured shot -> {res.image_path}")
+    if res.requested_pose:
+        print(
+            f"     Requested: pos={res.requested_pose.pos} "
+            f"angles={res.requested_pose.angles}"
+        )
+    if res.observed_pose:
+        print(
+            f"     Observed : pos={res.observed_pose.pos} "
+            f"angles={res.observed_pose.angles} ({res.observed_pose.source})"
+        )
+    print(f"     HUD restore: {res.restoration_status} | Note: player is now in spectator.")
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+def cmd_capture_video(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    mode = args.mode
+
+    if mode in ("realtime", "startmovie"):
+        pos = (args.pos[0], args.pos[1], args.pos[2]) if args.pos else None
+        look_at = (args.look_at[0], args.look_at[1], args.look_at[2]) if args.look_at else None
+        angles = (args.angles[0], args.angles[1], args.angles[2]) if args.angles else None
+        fps = args.fps if args.fps is not None else 60
+        no_hud = bool(args.no_hud) and not bool(args.keep_hud)
+
+        if mode == "realtime":
+            duration = args.duration if args.duration is not None else 8.0
+            res = capture_realtime_video(
+                install,
+                duration=duration,
+                fps=fps,
+                pos=pos,
+                look_at=look_at,
+                angles=angles,
+                drive_cart=args.drive_cart,
+                no_hud=no_hud,
+                out_path=args.out,
+            )
+        else:
+            duration = args.duration if args.duration is not None else 5.0
+            res = capture_startmovie_video(
+                install,
+                duration=duration,
+                fps=fps,
+                pos=pos,
+                look_at=look_at,
+                angles=angles,
+                drive_cart=args.drive_cart,
+                no_hud=no_hud,
+                out_path=args.out,
+            )
+    else:
+        has_orbit = args.orbit is not None
+        has_linear = args.from_pos is not None or args.to_pos is not None
+        has_follow = args.follow_map is not None
+        modes = sum([has_orbit, has_linear, has_follow])
+        if modes > 1:
+            raise ValueError("Specify only one of --orbit, --from/--to, or --follow-map.")
+        if has_follow:
+            pts = extract_map_track_points(args.follow_map)
+            waypoints = path_flythrough_waypoints(
+                pts,
+                frames=args.frames,
+                offset_z=args.height if args.height is not None else 160.0,
+            )
+        elif has_orbit:
+            if args.radius is None or args.height is None:
+                raise ValueError("--orbit requires --radius and --height.")
+            center = (args.orbit[0], args.orbit[1], args.orbit[2])
+            waypoints = orbit_waypoints(
+                center,
+                radius=args.radius,
+                height=args.height,
+                frames=args.frames,
+                start_deg=args.start_deg,
+                sweep_deg=args.sweep_deg,
+            )
+        elif has_linear:
+            if args.from_pos is None or args.to_pos is None or args.look_at is None:
+                raise ValueError("Linear flythrough requires --from, --to, and --look-at.")
+            waypoints = linear_flythrough_waypoints(
+                (args.from_pos[0], args.from_pos[1], args.from_pos[2]),
+                (args.to_pos[0], args.to_pos[1], args.to_pos[2]),
+                (args.look_at[0], args.look_at[1], args.look_at[2]),
+                frames=args.frames,
+            )
+        else:
+            raise ValueError(
+                "Specify `--mode realtime|startmovie`, `--follow-map maps/<pl_map>.py`, "
+                "`--orbit CX CY CZ --radius R --height Z`, or `--from ... --to ... --look-at ...`."
+            )
+
+        res = capture_flythrough_video(
+            install,
+            waypoints=waypoints,
+            out_path=args.out,
+            fps=args.fps if args.fps is not None else 15,
+            no_hud=not args.keep_hud,
+            quality=args.quality,
+            settle_seconds=args.settle,
+        )
+
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print(f"[FAIL] Could not capture {res.mode} video:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+
+    print(
+        f"[OK] Captured {res.mode} video ({res.frame_count} frames, {res.duration_seconds:.2f}s @ {res.output_fps}fps) "
+        f"-> {res.video_path}"
+    )
+    print(f"     HUD restore: {res.restoration_status} | {res.note}")
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+def cmd_capture_payload_run(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    target = args.target
+    target_path = Path(target)
+    if target_path.suffix.lower() in {".py", ".vmf"} and target_path.is_file():
+        compile_res = compile_map(target_path, install, profile="fast", install_to_tf=True)
+        if not compile_res.ok:
+            if args.json:
+                print(json.dumps(compile_res.to_dict(), indent=2))
+            else:
+                print(f"[FAIL] Build failed for {compile_res.map_name}:")
+                _print_diagnostics(compile_res.diagnostics)
+            return 1
+        map_name = compile_res.map_name
+    else:
+        map_name = target_path.stem
+
+    no_hud: bool | None = None
+    if args.no_hud:
+        no_hud = True
+    elif args.keep_hud:
+        no_hud = False
+
+    allow_reteleport: bool | None = True if args.allow_reteleport else (False if args.strict_ride else None)
+
+    if args.camera == "surround":
+        views = [v.strip().lower() for v in args.views.split(",") if v.strip()]
+        runs = capture_payload_surround(
+            install,
+            map_name,
+            views=views,
+            out_dir=args.out,
+            cappers=args.cappers,
+            timescale=args.timescale,
+            fps=args.fps,
+            max_duration=args.max_duration,
+            no_hud=no_hud,
+            allow_reteleport=allow_reteleport,
+            cam_height=args.cam_height,
+        )
+        ok = all(r.ok for r in runs)
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "ok": ok,
+                        "map_name": map_name,
+                        "camera_mode": "surround",
+                        "runs": [r.to_dict() for r in runs],
+                    },
+                    indent=2,
+                )
+            )
+            return 0 if ok else 1
+        for r in runs:
+            status = "OK" if r.ok else "FAIL"
+            print(
+                f"[{status}] {r.map_name} ({r.camera_mode}): {r.progress_percent:.1f}% "
+                f"({len(r.checkpoints_reached)}/{r.checkpoints_total} CPs, goal={r.reached_goal}) -> {r.video_path}"
+            )
+        return 0 if ok else 1
+
+    res = capture_payload_run(
+        install,
+        map_name,
+        camera_mode=args.camera,
+        cappers=args.cappers,
+        timescale=args.timescale,
+        fps=args.fps,
+        max_duration=args.max_duration,
+        no_hud=no_hud,
+        reload_map=not args.no_reload,
+        allow_reteleport=allow_reteleport,
+        out_path=args.out,
+        cam_height=args.cam_height,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print(f"[FAIL] Could not record payload-run for {res.map_name}:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+
+    print(
+        f"[OK] Recorded {res.map_name} ({res.camera_mode}, {res.wall_duration_seconds:.1f}s @ {res.output_fps}fps, "
+        f"{res.timescale:g}x): {res.progress_percent:.1f}% "
+        f"({len(res.checkpoints_reached)}/{res.checkpoints_total} CPs, goal={res.reached_goal}, "
+        f"reteleports={res.bot_reteleports}) -> {res.video_path}"
+    )
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# `player` controller commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_player_join(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    res = player_join(install, team=args.team, player_class=args.player_class)
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+    if not res.ok:
+        print(f"[FAIL] Could not join {args.team}:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+    print(f"[OK] Joined {args.team} ({args.player_class}) -> pos={res.end_pose.pos if res.end_pose else None}")
+    return 0
+
+
+def cmd_player_move(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    res = player_move(
+        install,
+        action=args.direction,
+        duration=args.duration,
+        yaw=args.yaw,
+        pitch=args.pitch,
+        jump=args.jump,
+        duck=args.duck,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok and not res.stuck else 1
+    status = "STUCK" if res.stuck else ("OK" if res.ok else "FAIL")
+    print(
+        f"[{status}] Moved {args.direction} for {args.duration:.2f}s "
+        f"(horiz={res.horizontal_moved_hu:.1f} HU, 3d={res.distance_moved_hu:.1f} HU) "
+        f"-> pos={res.end_pose.pos if res.end_pose else None}"
+    )
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0 if res.ok and not res.stuck else 1
+
+
+def cmd_player_walk(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    waypoints = [(pt[0], pt[1], pt[2]) for pt in args.to]
+    res = player_walk_to(
+        install,
+        waypoints,
+        step_seconds=args.step,
+        arrival_radius=args.radius,
+        timeout=args.timeout,
+        auto_jump=not args.no_jump,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+    status = "OK" if res.ok else "FAIL"
+    print(
+        f"[{status}] Walked {res.waypoints_reached}/{res.waypoints_total} waypoints "
+        f"({res.total_distance_hu:.1f} HU in {res.elapsed_seconds:.1f}s, stuck={res.stuck})"
+    )
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0 if res.ok else 1
+
+
+def cmd_player_test_spawn(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    res = test_spawn_exit(
+        install,
+        team=args.team,
+        player_class=args.player_class,
+        walk_seconds=args.duration,
+        min_move_hu=args.min_distance,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+    status = "OK" if res.ok else "FAIL"
+    print(
+        f"[{status}] Spawn exit test ({args.team}/{args.player_class}): moved {res.displacement_hu:.1f} HU "
+        f"(start={res.start_pose.pos if res.start_pose else None} -> end={res.end_pose.pos if res.end_pose else None})"
+    )
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0 if res.ok else 1
 
 
 # ---------------------------------------------------------------------------
@@ -593,6 +1046,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=50,
         help="Max results to display (0 = unlimited, default: 50).",
     )
+    p_search.add_argument(
+        "--shader",
+        default=None,
+        help="Filter .vmt materials by exact shader name (e.g. LightmappedGeneric).",
+    )
     p_search.add_argument("--json", action="store_true", help="Output as JSON.")
     p_search.set_defaults(func=cmd_assets_search)
 
@@ -634,6 +1092,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_extract.add_argument("--json", action="store_true", help="Output as JSON.")
     p_extract.set_defaults(func=cmd_assets_extract)
+
+    p_fmap = assets_sub.add_parser(
+        "from-map",
+        help="Extract skybox, sun lighting, brush materials, and static props from an installed .bsp map.",
+    )
+    p_fmap.add_argument("map", help="Map name (e.g. pl_upward, ctf_2fort) or path to a .bsp file.")
+    p_fmap.add_argument("--query", default="", help="Optional multi-term filter on materials/props.")
+    p_fmap.add_argument(
+        "--limit",
+        type=int,
+        default=30,
+        help="Max items per section (0 = unlimited, default: 30).",
+    )
+    p_fmap.add_argument("--include-tools", action="store_true", help="Include tools/* materials.")
+    p_fmap.add_argument(
+        "--include-packed",
+        action="store_true",
+        help="Include custom assets packed inside the BSP that are not in mounted VPKs.",
+    )
+    p_fmap.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_fmap.set_defaults(func=cmd_assets_from_map)
 
     # `tf2-forge maps ...`
     p_maps = subparsers.add_parser("maps", help="Validate and compile programmatic TF2 maps.")
@@ -706,10 +1185,156 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bot difficulty (default: normal).",
     )
     p_play.add_argument("--cheats", action="store_true", help="Enable sv_cheats 1.")
-    p_play.add_argument("--fullscreen", action="store_true", help="Launch fullscreen instead of borderless window.")
+    p_play.add_argument("--fullscreen", action="store_true", help="Launch fullscreen instead of windowed mode.")
+    p_play.add_argument("--width", type=int, default=1280, help="Window width in windowed mode (default: 1280).")
+    p_play.add_argument("--height", type=int, default=720, help="Window height in windowed mode (default: 720).")
     p_play.add_argument("--insecure", action="store_true", help="Pass -insecure (disables VAC for local dev).")
     p_play.add_argument("--json", action="store_true", help="Output as JSON.")
     p_play.set_defaults(func=cmd_play)
+
+    # `tf2-forge capture ...`
+    p_cap = subparsers.add_parser("capture", help="Capture screenshots and scripted flythrough videos from TF2.")
+    cap_sub = p_cap.add_subparsers(dest="capture_command", required=True)
+
+    p_ccurr = cap_sub.add_parser(
+        "current",
+        help="Capture a screenshot of the user's current TF2 view and observed getpos coordinates.",
+    )
+    p_ccurr.add_argument("-o", "--out", default=None, help="Output JPEG path (default: build/captures/current_*.jpg).")
+    p_ccurr.add_argument("--no-hud", action="store_true", help="Temporarily hide HUD (restores original cl_drawhud).")
+    p_ccurr.add_argument("--quality", type=int, default=95, help="JPEG quality 1-100 (default: 95).")
+    p_ccurr.add_argument("--timeout", type=float, default=8.0, help="Capture timeout in seconds (default: 8).")
+    p_ccurr.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_ccurr.set_defaults(func=cmd_capture_current)
+
+    p_cshot = cap_sub.add_parser(
+        "shot",
+        help="Move camera in spectator free-look to exact coordinates and capture a JPEG.",
+    )
+    p_cshot.add_argument("--pos", nargs=3, type=float, required=True, metavar=("X", "Y", "Z"), help="Camera position (HU).")
+    p_cshot.add_argument("--look-at", nargs=3, type=float, default=None, metavar=("TX", "TY", "TZ"), help="Target point to aim at.")
+    p_cshot.add_argument("--angles", nargs=3, type=float, default=None, metavar=("P", "Y", "R"), help="Explicit pitch yaw roll.")
+    p_cshot.add_argument("-o", "--out", default=None, help="Output JPEG path (default: build/captures/shot_*.jpg).")
+    p_cshot.add_argument("--keep-hud", action="store_true", help="Keep HUD visible instead of temporarily hiding it.")
+    p_cshot.add_argument("--quality", type=int, default=95, help="JPEG quality 1-100 (default: 95).")
+    p_cshot.add_argument("--settle", type=float, default=0.45, help="Settle delay in seconds (default: 0.45).")
+    p_cshot.add_argument("--timeout", type=float, default=8.0, help="Capture timeout in seconds (default: 8).")
+    p_cshot.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_cshot.set_defaults(func=cmd_capture_shot)
+
+    p_cvid = cap_sub.add_parser(
+        "video",
+        help="Capture video from TF2: stepped flythrough, 60 FPS real-time (gdigrab), or 60 FPS in-engine startmovie.",
+    )
+    p_cvid.add_argument(
+        "--mode",
+        choices=("stepped", "realtime", "startmovie"),
+        default="stepped",
+        help="Capture mode: stepped (waypoint flythrough, default), realtime (60fps gdigrab), or startmovie (60fps in-engine).",
+    )
+    p_cvid.add_argument("--duration", type=float, default=None, help="Recording duration in seconds (realtime: 8s, startmovie: 5s).")
+    p_cvid.add_argument("--pos", nargs=3, type=float, default=None, metavar=("X", "Y", "Z"), help="Optional spectator camera position (realtime/startmovie).")
+    p_cvid.add_argument("--angles", nargs=3, type=float, default=None, metavar=("P", "Y", "R"), help="Optional camera angles (realtime/startmovie with --pos).")
+    p_cvid.add_argument(
+        "--drive-cart",
+        type=int,
+        choices=(0, 1, 2, 3),
+        default=0,
+        help="Drive Payload cart at cap speed 1..3 during realtime/startmovie recording (default: 0).",
+    )
+    p_cvid.add_argument("--from", dest="from_pos", nargs=3, type=float, default=None, metavar=("X", "Y", "Z"), help="Start position (stepped linear mode).")
+    p_cvid.add_argument("--to", dest="to_pos", nargs=3, type=float, default=None, metavar=("X", "Y", "Z"), help="End position (stepped linear mode).")
+    p_cvid.add_argument("--look-at", nargs=3, type=float, default=None, metavar=("TX", "TY", "TZ"), help="Look-at target (linear mode or realtime/startmovie with --pos).")
+    p_cvid.add_argument("--follow-map", default=None, help="Follow the path_track chain of a Payload Python map script (stepped mode).")
+    p_cvid.add_argument("--orbit", nargs=3, type=float, default=None, metavar=("CX", "CY", "CZ"), help="Orbit center point (stepped orbit mode).")
+    p_cvid.add_argument("--radius", type=float, default=None, help="Orbit radius in HU.")
+    p_cvid.add_argument("--height", type=float, default=None, help="Orbit/follow camera Z height in HU.")
+    p_cvid.add_argument("--start-deg", type=float, default=0.0, help="Orbit starting angle in degrees (default: 0).")
+    p_cvid.add_argument("--sweep-deg", type=float, default=360.0, help="Orbit sweep angle in degrees (default: 360).")
+    p_cvid.add_argument("--frames", type=int, default=36, help="Total frames to capture in stepped mode (2-240, default: 36).")
+    p_cvid.add_argument("--fps", type=int, default=None, help="Output video FPS (default: 15 stepped, 60 realtime/startmovie).")
+    p_cvid.add_argument("-o", "--out", default=None, help="Output .mp4 path (default: build/captures/<mode>_*.mp4).")
+    p_cvid.add_argument("--keep-hud", action="store_true", help="Keep HUD visible during capture.")
+    p_cvid.add_argument("--no-hud", action="store_true", help="Temporarily hide HUD during realtime/startmovie capture (restores original value).")
+    p_cvid.add_argument("--quality", type=int, default=90, help="Frame JPEG quality 1-100 in stepped mode (default: 90).")
+    p_cvid.add_argument("--settle", type=float, default=0.16, help="Per-frame settle delay in seconds in stepped mode (default: 0.16).")
+    p_cvid.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_cvid.set_defaults(func=cmd_capture_video)
+
+    p_cpl = cap_sub.add_parser(
+        "payload-run",
+        help="Record a full-map 60 FPS Payload capping run (chase, director, or 4-way surround views).",
+    )
+    p_cpl.add_argument(
+        "target",
+        help="Installed Payload map name (e.g. pl_frontier_final, pl_odyssey, pl_frontier_odyssey) or .py map script.",
+    )
+    p_cpl.add_argument(
+        "--camera",
+        choices=("chase", "director", "forward", "right", "back", "left", "surround"),
+        default="chase",
+        help="Camera mode: chase (3rd-person BLU bot), director (multi-angle cuts), forward/right/back/left, or surround (all 4 views).",
+    )
+    p_cpl.add_argument(
+        "--views",
+        default="forward,right,back,left",
+        help="Comma-separated directional views when using --camera surround (default: forward,right,back,left).",
+    )
+    p_cpl.add_argument("--cappers", type=int, choices=(1, 2, 3), default=3, help="Number of BLU puppet capper bots (default: 3).")
+    p_cpl.add_argument("--timescale", type=float, default=2.0, help="Simulation speed multiplier 0.5-6.0 (default: 2.0).")
+    p_cpl.add_argument("--fps", type=int, default=60, help="Output video FPS (default: 60).")
+    p_cpl.add_argument("--max-duration", type=float, default=120.0, help="Max wall-clock recording seconds per run (default: 120).")
+    p_cpl.add_argument(
+        "--cam-height",
+        type=float,
+        default=None,
+        help="Camera Z offset above cart for directional/surround views (default: 176 for flatbed/Lil' Chew Chew, 140 otherwise).",
+    )
+    p_cpl.add_argument("-o", "--out", default=None, help="Output .mp4 path (or directory for --camera surround).")
+    p_cpl.add_argument("--no-hud", action="store_true", help="Hide HUD during recording.")
+    p_cpl.add_argument("--keep-hud", action="store_true", help="Keep HUD visible during recording.")
+    p_cpl.add_argument("--no-reload", action="store_true", help="Do not reload map before starting run.")
+    p_cpl.add_argument("--allow-reteleport", action="store_true", help="Re-teleport bots back onto cart if they slip off.")
+    p_cpl.add_argument("--strict-ride", action="store_true", help="Never re-teleport bots (strict riding proof).")
+    p_cpl.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_cpl.set_defaults(func=cmd_capture_payload_run)
+
+    # `tf2-forge player ...`
+    p_plr = subparsers.add_parser("player", help="Live TF2 player movement controller (join, move, walk, test-spawn).")
+    plr_sub = p_plr.add_subparsers(dest="player_command", required=True)
+
+    p_pjoin = plr_sub.add_parser("join", help="Join a team (blu, red, spectator) and class.")
+    p_pjoin.add_argument("team", choices=("blu", "blue", "red", "spectator", "spec"), help="Target team.")
+    p_pjoin.add_argument("--class", dest="player_class", choices=VALID_CLASSES, default="scout", help="TF2 class (default: scout).")
+    p_pjoin.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_pjoin.set_defaults(func=cmd_player_join)
+
+    p_pmove = plr_sub.add_parser("move", help="Hold a real Source movement input (forward/back/left/right) for N seconds.")
+    p_pmove.add_argument("direction", choices=("forward", "back", "left", "right", "stay"), help="Movement direction.")
+    p_pmove.add_argument("--duration", type=float, default=1.5, help="Hold duration in seconds (default: 1.5).")
+    p_pmove.add_argument("--yaw", type=float, default=None, help="Optional facing yaw in degrees.")
+    p_pmove.add_argument("--pitch", type=float, default=None, help="Optional facing pitch in degrees.")
+    p_pmove.add_argument("--jump", action="store_true", help="Hold +jump during movement.")
+    p_pmove.add_argument("--duck", action="store_true", help="Hold +duck during movement.")
+    p_pmove.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_pmove.set_defaults(func=cmd_player_move)
+
+    p_pwalk = plr_sub.add_parser("walk", help="Walk the live player through one or more (X Y Z) waypoints using +forward.")
+    p_pwalk.add_argument("--to", nargs=3, type=float, action="append", required=True, metavar=("X", "Y", "Z"), help="Waypoint coordinate (repeatable).")
+    p_pwalk.add_argument("--step", type=float, default=0.45, help="Control step duration in seconds (default: 0.45).")
+    p_pwalk.add_argument("--radius", type=float, default=80.0, help="Waypoint arrival radius in HU (default: 80).")
+    p_pwalk.add_argument("--timeout", type=float, default=25.0, help="Total timeout in seconds (default: 25).")
+    p_pwalk.add_argument("--no-jump", action="store_true", help="Disable auto-jump on small ledges when stuck.")
+    p_pwalk.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_pwalk.set_defaults(func=cmd_player_walk)
+
+    p_pspawn = plr_sub.add_parser("test-spawn", help="Join team and walk straight out of spawn to verify player is not stuck.")
+    p_pspawn.add_argument("team", choices=("blu", "blue", "red"), help="Team spawn to test.")
+    p_pspawn.add_argument("--class", dest="player_class", choices=VALID_CLASSES, default="scout", help="TF2 class (default: scout).")
+    p_pspawn.add_argument("--duration", type=float, default=2.0, help="Forward walk duration in seconds (default: 2.0).")
+    p_pspawn.add_argument("--min-distance", type=float, default=180.0, help="Minimum horizontal travel in HU to pass (default: 180).")
+    p_pspawn.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_pspawn.set_defaults(func=cmd_player_test_spawn)
 
     return parser
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from tf2_forge.config import TF2Install
+from tf2_forge.config import STEAM_CANDIDATE_ROOTS, TF2Install
 from tf2_forge.maps.compiler import safe_install_bsp
 from tf2_forge.maps.validate import Diagnostic
 
@@ -27,6 +27,7 @@ BOT_DIFFICULTY_VALUE: dict[BotDifficulty, int] = {
     "expert": 3,
 }
 
+TF2_STEAM_APP_ID = "440"
 PLAY_CFG_NAME = "tf2_forge_play.cfg"
 
 
@@ -59,6 +60,38 @@ def tf2_executable(install: TF2Install) -> Path:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(f"Could not find tf_win64.exe or tf.exe in {install.root}")
+
+
+def steam_executable(install: TF2Install) -> Path | None:
+    """Locate `steam.exe` so fresh launches hand off cleanly to Steam (`-applaunch 440`)."""
+    candidates: list[Path] = []
+    # Typical layout: <Steam>/steamapps/common/Team Fortress 2
+    if len(install.root.parents) >= 3:
+        candidates.append(install.root.parents[2] / "steam.exe")
+    for root in STEAM_CANDIDATE_ROOTS:
+        candidates.append(root / "steam.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _set_tf2_window_border(bordered: bool) -> None:
+    """Clear/set TF2's persisted `ScreenNoBorder` preference on Windows."""
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Valve\Source\tf\Settings",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            winreg.SetValueEx(key, "ScreenNoBorder", 0, winreg.REG_DWORD, 0 if bordered else 1)
+    except OSError:
+        pass
 
 
 def is_tf2_running() -> bool:
@@ -142,6 +175,8 @@ def launch_or_reload_map(
     difficulty: BotDifficulty = "normal",
     cheats: bool = False,
     windowed: bool = True,
+    width: int = 1280,
+    height: int = 720,
     insecure: bool = False,
     reload_timeout: float = 6.0,
 ) -> LaunchResult:
@@ -152,35 +187,51 @@ def launch_or_reload_map(
     diagnostics: list[Diagnostic] = []
 
     if running and compiled_bsp is not None:
-        # Step 1: Ask running TF2 to disconnect and release its handle on the previous BSP.
-        disconnect_cmd = [str(exe), "-game", "tf", "-hijack", "+disconnect"]
-        subprocess.run(disconnect_cmd, check=False, capture_output=True, timeout=10)
-        time.sleep(0.35)
+        from tf2_forge.server.capture import tf2_hijack_lock
 
-        # Step 2: Bounded retry atomic replacement; preserves existing BSP on timeout.
-        retry_delay = 0.25
-        retries = max(1, int(reload_timeout / retry_delay))
-        try:
-            safe_install_bsp(compiled_bsp, dest_bsp, retries=retries, retry_delay=retry_delay)
-        except PermissionError:
-            diagnostics.append(
-                Diagnostic(
-                    code="RELOAD_BSP_LOCKED",
-                    severity="error",
-                    stage="reload",
-                    message=(
-                        f"Timed out after {reload_timeout:.1f}s waiting for TF2 to release {dest_bsp}. "
-                        "Previous map file was preserved."
-                    ),
-                    next_action="Run `disconnect` manually in the TF2 console, then re-run `tf2-forge play`.",
+        with tf2_hijack_lock():
+            # Step 1: Ask running TF2 to disconnect and release its handle on the previous BSP.
+            disconnect_cmd = [str(exe), "-game", "tf", "-hijack", "+disconnect"]
+            subprocess.run(disconnect_cmd, check=False, capture_output=True, timeout=10)
+            time.sleep(0.35)
+
+            # Step 2: Bounded retry atomic replacement; preserves existing BSP on timeout.
+            retry_delay = 0.25
+            retries = max(1, int(reload_timeout / retry_delay))
+            try:
+                safe_install_bsp(compiled_bsp, dest_bsp, retries=retries, retry_delay=retry_delay)
+            except PermissionError:
+                diagnostics.append(
+                    Diagnostic(
+                        code="RELOAD_BSP_LOCKED",
+                        severity="error",
+                        stage="reload",
+                        message=(
+                            f"Timed out after {reload_timeout:.1f}s waiting for TF2 to release {dest_bsp}. "
+                            "Previous map file was preserved."
+                        ),
+                        next_action="Run `disconnect` manually in the TF2 console, then re-run `tf2-forge play`.",
+                    )
                 )
-            )
+                return LaunchResult(
+                    ok=False,
+                    mode="reloaded",
+                    map_name=map_name,
+                    installed_bsp_path=dest_bsp,
+                    command=disconnect_cmd,
+                    diagnostics=diagnostics,
+                )
+
+            _write_play_cfg(install, map_name=map_name, bots=bots, difficulty=difficulty, cheats=cheats)
+            diagnostics.extend(_check_nav_status(install, map_name, dest_bsp, bots))
+            cmd = [str(exe), "-game", "tf", "-hijack", "+map", map_name, "+exec", PLAY_CFG_NAME]
+            subprocess.run(cmd, check=False, capture_output=True, timeout=10)
             return LaunchResult(
-                ok=False,
+                ok=True,
                 mode="reloaded",
                 map_name=map_name,
                 installed_bsp_path=dest_bsp,
-                command=disconnect_cmd,
+                command=cmd,
                 diagnostics=diagnostics,
             )
     elif compiled_bsp is not None:
@@ -195,8 +246,11 @@ def launch_or_reload_map(
     diagnostics.extend(_check_nav_status(install, map_name, dest_bsp, bots))
 
     if running:
-        cmd = [str(exe), "-game", "tf", "-hijack", "+map", map_name, "+exec", PLAY_CFG_NAME]
-        subprocess.run(cmd, check=False, capture_output=True, timeout=10)
+        from tf2_forge.server.capture import tf2_hijack_lock
+
+        with tf2_hijack_lock():
+            cmd = [str(exe), "-game", "tf", "-hijack", "+map", map_name, "+exec", PLAY_CFG_NAME]
+            subprocess.run(cmd, check=False, capture_output=True, timeout=10)
         return LaunchResult(
             ok=True,
             mode="reloaded",
@@ -206,10 +260,7 @@ def launch_or_reload_map(
             diagnostics=diagnostics,
         )
 
-    cmd = [
-        str(exe),
-        "-game",
-        "tf",
+    launch_args = [
         "-novid",
         "-nojoy",
         "-console",
@@ -217,14 +268,24 @@ def launch_or_reload_map(
         "-condebug",
     ]
     if windowed:
-        cmd.extend(["-windowed", "-noborder"])
+        _set_tf2_window_border(bordered=True)
+        launch_args.extend(["-windowed", "-w", str(width), "-h", str(height)])
+    else:
+        launch_args.append("-fullscreen")
     if insecure:
-        cmd.append("-insecure")
+        launch_args.append("-insecure")
     if cheats:
-        cmd.extend(["+sv_cheats", "1"])
-    cmd.extend(["+map", map_name, "+exec", PLAY_CFG_NAME])
+        launch_args.extend(["+sv_cheats", "1"])
+    launch_args.extend(["+map", map_name, "+exec", PLAY_CFG_NAME])
 
-    subprocess.Popen(cmd, cwd=str(install.root))
+    steam_exe = steam_executable(install)
+    if steam_exe is not None:
+        cmd = [str(steam_exe), "-applaunch", TF2_STEAM_APP_ID, *launch_args]
+        subprocess.Popen(cmd, cwd=str(steam_exe.parent))
+    else:
+        cmd = [str(exe), "-game", "tf", *launch_args]
+        subprocess.Popen(cmd, cwd=str(install.root))
+
     return LaunchResult(
         ok=True,
         mode="launched",

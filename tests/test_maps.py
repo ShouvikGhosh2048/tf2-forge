@@ -22,6 +22,7 @@ from tf2_forge.maps.compiler import (
 )
 from tf2_forge.maps.validate import validate_vmf_assets, validate_vmf_structure
 from tf2_forge.maps.vmf import Brush, Entity, Side, VMFMap, _dot, plane_outward_normal
+from tf2_forge.server.launcher import launch_or_reload_map
 from tf2_forge.vpk import VPK_INLINE_ARCHIVE
 from tests.test_vpk import _build_vpk_dir
 
@@ -172,6 +173,34 @@ class TestVMFGeometryAndValidation(unittest.TestCase):
             self.assertFalse(payload["ok"])
             self.assertEqual(payload["error"]["code"], "ValueError")
 
+    def test_launcher_defaults_to_windowed_steam_applaunch_and_supports_fullscreen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            steam_root = Path(tmp) / "Steam"
+            tf2_root = steam_root / "steamapps" / "common" / "Team Fortress 2"
+            (tf2_root / "tf" / "maps").mkdir(parents=True)
+            (steam_root / "steam.exe").write_bytes(b"")
+            (tf2_root / "tf_win64.exe").write_bytes(b"")
+            (tf2_root / "tf" / "maps" / "demo_map.bsp").write_bytes(b"VBSP")
+            install = TF2Install(root=tf2_root)
+
+            with patch("tf2_forge.server.launcher.is_tf2_running", return_value=False), patch(
+                "tf2_forge.server.launcher._set_tf2_window_border"
+            ) as mock_border, patch("tf2_forge.server.launcher.subprocess.Popen") as mock_popen:
+                res_win = launch_or_reload_map(install, "demo_map")
+                self.assertTrue(res_win.ok)
+                self.assertEqual(res_win.mode, "launched")
+                mock_border.assert_called_once_with(bordered=True)
+                self.assertIn("-applaunch", res_win.command)
+                self.assertIn("-windowed", res_win.command)
+                self.assertNotIn("-noborder", res_win.command)
+                self.assertIn("1280", res_win.command)
+                self.assertIn("720", res_win.command)
+
+                res_fs = launch_or_reload_map(install, "demo_map", windowed=False)
+                self.assertIn("-fullscreen", res_fs.command)
+                self.assertNotIn("-windowed", res_fs.command)
+                self.assertEqual(mock_popen.call_count, 2)
+
     def test_safe_install_bsp_preserves_existing_on_lock_and_retries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -203,10 +232,61 @@ class TestVMFGeometryAndValidation(unittest.TestCase):
 
     def test_starter_map_scripts_load_cleanly_and_cli_json_errors(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
-        for name in ("forge_sandbox.py", "koth_forge_arena.py"):
+        for name in ("forge_sandbox.py", "koth_forge_arena.py", "pl_frontier_odyssey.py"):
             vmf = load_map_script(repo_root / "maps" / name)
             errors = [d for d in validate_vmf_structure(vmf) if d.severity == "error"]
             self.assertEqual(errors, [], f"{name} had structural errors: {errors}")
+
+    def test_payload_prefab_wires_five_checkpoints_and_lilchewchew(self) -> None:
+        m = MapBuilder()
+        m.add_skybox_shell((-1024, -1024, 0), (1024, 1024, 512))
+        m.add_sun()
+        m.add_team_spawn("blu", (-800, 0, 16))
+        m.add_team_spawn("red", (800, 0, 16))
+        pts = [(-600, 0, 0), (-300, 0, 0), (0, 0, 0), (300, 0, 0), (600, 0, 0), (600, 300, 0)]
+        cps = [(1, "A"), (2, "B"), (3, "C"), (4, "D"), (5, "E")]
+        info = m.add_payload_system(pts, cps, cart_style="lilchewchew")
+        self.assertEqual(len(info["checkpoints"]), 5)
+        vmf = m.build()
+        self.assertEqual([d for d in validate_vmf_structure(vmf) if d.severity == "error"], [])
+        text = vmf.to_vmf_text()
+        self.assertIn("models/lilchewchew/lilchewchew_v3.mdl", text)
+        self.assertIn('"targetname" "pl_flatbed"', text)
+        self.assertIn("models/props_2fort/trainwheel001.mdl", text)
+        self.assertIn("models/props_mining/track_straight_", text)
+        self.assertIn("models/props_mining/track_arc_90degree_128.mdl", text)
+        self.assertIn('"classname" "tf_glow"', text)
+        self.assertIn('"classname" "point_spotlight"', text)
+        self.assertIn('"linked_cp_5" "pl_cp_5"', text)
+        # Turn at (600, 0, 0) -> (600, 300, 0) is smoothed into a 5-point Bezier arc (6 -> 10 nodes)
+        self.assertIn('"linked_pathtrack_5" "pl_path_10"', text)
+        self.assertIn('"team_previouspoint_3_0" "pl_cp_4"', text)
+        self.assertIn('"OnCapTeam2" "pl_cap_area,SetControlPoint,pl_cp_2,0.05,-1"', text)
+
+        # Broken watcher link is caught statically
+        vmf.add_entity(Entity(classname="team_train_watcher", properties={"train": "missing_train", "start_node": "x", "goal_node": "y"}))
+        codes = {d.code for d in validate_vmf_structure(vmf)}
+        self.assertIn("TF2_BROKEN_PAYLOAD_LINK", codes)
+
+        # Spawn room aligns spawn points within narrow exit openings so players face the door
+        m_narrow = MapBuilder()
+        m_narrow.add_skybox_shell((-512, -512, 0), (512, 512, 512))
+        m_narrow.add_sun()
+        m_narrow.add_spawn_room("blu", (-448, -256, 0), (-192, 256, 192), exit_face="+x", exit_width=192, spawn_count=4)
+        vmf_narrow = m_narrow.build()
+        spawn_ys = [float(e.properties["origin"].split()[1]) for e in vmf_narrow.entities if e.classname == "info_player_teamspawn"]
+        self.assertEqual(len(spawn_ys), 4)
+        self.assertGreaterEqual(min(spawn_ys), -48.0)
+        self.assertLessEqual(max(spawn_ys), 48.0)
+
+        # Spawn point embedded inside a solid world brush is caught statically
+        m_stuck = MapBuilder()
+        m_stuck.add_skybox_shell((-512, -512, 0), (512, 512, 512))
+        m_stuck.add_sun()
+        m_stuck.add_box((-512, -512, 0), (-300, 512, 256), "NATURE/ROCKWALL001", label="blocking_cliff")
+        m_stuck.add_team_spawn("blu", (-350, 0, 16))
+        stuck_codes = {d.code for d in validate_vmf_structure(m_stuck.build())}
+        self.assertIn("VMF_SPAWN_INSIDE_BRUSH", stuck_codes)
 
         # Verify CLI emits a single valid JSON object on stdout even on error
         buf = StringIO()

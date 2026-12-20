@@ -119,9 +119,17 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
 
     world_min = [math.inf, math.inf, math.inf]
     world_max = [-math.inf, -math.inf, -math.inf]
+    solid_world_planes: list[tuple[str, int, list[tuple[tuple[float, float, float], tuple[float, float, float]]]]] = []
     for brush in vmf.world_brushes:
         _check_brush(brush, brush.label or "world")
+        planes: list[tuple[tuple[float, float, float], tuple[float, float, float]]] = []
+        all_sky = True
         for side in brush.sides:
+            if not side.material.upper().startswith("TOOLS/TOOLSSKYBOX"):
+                all_sky = False
+            n = plane_outward_normal(side.p1, side.p2, side.p3)
+            if _length(n) >= 1e-6:
+                planes.append((side.p1, n))
             for pt in (side.p1, side.p2, side.p3):
                 if all(math.isfinite(c) for c in pt):
                     for axis in range(3):
@@ -129,7 +137,16 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
                             world_min[axis] = pt[axis]
                         if pt[axis] > world_max[axis]:
                             world_max[axis] = pt[axis]
+        if not all_sky and len(planes) >= 4:
+            solid_world_planes.append((brush.label or f"brush_{brush.solid_id}", brush.solid_id, planes))
     has_world_bounds = all(math.isfinite(v) for v in world_min + world_max)
+
+    def _point_inside_brush(pt: tuple[float, float, float], planes: list[tuple[tuple[float, float, float], tuple[float, float, float]]]) -> bool:
+        for p1, n in planes:
+            rel = (pt[0] - p1[0], pt[1] - p1[1], pt[2] - p1[2])
+            if _dot(n, rel) >= -1e-2:
+                return False
+        return True
 
     targetnames: dict[str, str] = {}
     spawn_teams: set[str] = set()
@@ -176,6 +193,30 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
                         next_action="Move the entity inside the sealed skybox shell or expand add_skybox_shell bounds.",
                     )
                 )
+            elif ent.classname == "info_player_teamspawn":
+                sx, sy, sz = coords
+                hull_probes = (
+                    (sx, sy, sz + 36.0),
+                    (sx - 20.0, sy - 20.0, sz + 24.0),
+                    (sx + 20.0, sy - 20.0, sz + 24.0),
+                    (sx - 20.0, sy + 20.0, sz + 24.0),
+                    (sx + 20.0, sy + 20.0, sz + 24.0),
+                )
+                for b_label, b_id, b_planes in solid_world_planes:
+                    if any(_point_inside_brush(hp, b_planes) for hp in hull_probes):
+                        diagnostics.append(
+                            Diagnostic(
+                                code="VMF_SPAWN_INSIDE_BRUSH",
+                                severity="error",
+                                message=(
+                                    f"Player spawn (id={ent.entity_id}) at ({sx:.1f}, {sy:.1f}, {sz:.1f}) "
+                                    f"intersects solid world brush {b_label!r} (id={b_id}) — player will spawn stuck."
+                                ),
+                                subject_id=ent.entity_id,
+                                next_action="Move the spawn room/points or trim the overlapping wall/cliff brush.",
+                            )
+                        )
+                        break
 
         for brush in ent.brushes:
             _check_brush(brush, f"entity {ent.classname}")
@@ -236,6 +277,53 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
                         message=f"trigger_capture_area (id={ent.entity_id}) references missing area_cap_point {cp!r}.",
                         subject_id=ent.entity_id,
                         next_action="Set area_cap_point to an existing team_control_point targetname.",
+                    )
+                )
+        elif ent.classname == "team_train_watcher":
+            for key in ("train", "start_node", "goal_node"):
+                ref = ent.properties.get(key, "")
+                if not ref or ref not in targetnames:
+                    diagnostics.append(
+                        Diagnostic(
+                            code="TF2_BROKEN_PAYLOAD_LINK",
+                            severity="error",
+                            message=f"team_train_watcher (id={ent.entity_id}) has missing/invalid {key}={ref!r}.",
+                            subject_id=ent.entity_id,
+                            next_action=f"Ensure {key} points to an existing entity targetname.",
+                        )
+                    )
+            for idx in range(1, 9):
+                for prefix in ("linked_cp_", "linked_pathtrack_"):
+                    ref = ent.properties.get(f"{prefix}{idx}", "")
+                    if ref and ref not in targetnames:
+                        diagnostics.append(
+                            Diagnostic(
+                                code="TF2_BROKEN_PAYLOAD_LINK",
+                                severity="error",
+                                message=f"team_train_watcher (id={ent.entity_id}) references missing {prefix}{idx}={ref!r}.",
+                                subject_id=ent.entity_id,
+                            )
+                        )
+        elif ent.classname == "path_track":
+            nxt = ent.properties.get("target", "")
+            if nxt and nxt not in targetnames:
+                diagnostics.append(
+                    Diagnostic(
+                        code="TF2_BROKEN_PATH_LINK",
+                        severity="error",
+                        message=f"path_track (id={ent.entity_id}) references missing next target {nxt!r}.",
+                        subject_id=ent.entity_id,
+                    )
+                )
+        elif ent.classname == "mapobj_cart_dispenser":
+            trig = ent.properties.get("touch_trigger", "")
+            if trig and trig not in targetnames:
+                diagnostics.append(
+                    Diagnostic(
+                        code="TF2_BROKEN_DISPENSER_LINK",
+                        severity="error",
+                        message=f"mapobj_cart_dispenser (id={ent.entity_id}) references missing touch_trigger {trig!r}.",
+                        subject_id=ent.entity_id,
                     )
                 )
 

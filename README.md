@@ -29,6 +29,10 @@ tf2-forge assets search "concrete wall" --kind material --limit 20
 tf2-forge assets info models/props_2fort/miningcrate001.mdl
 tf2-forge assets info concrete/concretewall001a
 
+# Extract skybox, sun lighting, LightmappedGeneric brush materials, and static props from any TF2 map
+tf2-forge assets from-map pl_upward --query wall
+tf2-forge assets from-map ctf_2fort --json
+
 # Verify asset paths exist (exits non-zero if any are missing)
 tf2-forge assets check models/props_2fort/miningcrate001.mdl concrete/concretewall001a tools/toolsnodraw
 ```
@@ -47,11 +51,55 @@ tf2-forge maps validate maps/koth_forge_arena.py --check-assets
 # Compile into a clean build/<name>/ folder (profiles: draft, fast, final)
 tf2-forge maps build maps/koth_forge_arena.py --profile fast --check-assets
 
-# Compile, install to tf/maps/, and launch or hot-reload TF2 via -hijack
+# Compile, install to tf/maps/, and launch (windowed 1280x720 by default) or hot-reload TF2 via -hijack
 tf2-forge play maps/koth_forge_arena.py --check-assets
 tf2-forge play maps/forge_sandbox.py --bots 6 --difficulty normal
 ```
 
 Starter references:
 - [maps/forge_sandbox.py](maps/forge_sandbox.py) — minimal quick-run room
-- [maps/koth_forge_arena.py](maps/koth_forge_arena.py) — full playable KOTH showcase (spawns, resupply lockers, visualizers, ramps, props, pickups, KOTH capture logic)
+- [maps/koth_forge_arena.py](maps/koth_forge_arena.py) — playable KOTH showcase (spawns, resupply lockers, visualizers, ramps, props, pickups, KOTH capture logic)
+- [maps/pl_frontier_odyssey.py](maps/pl_frontier_odyssey.py) — 5-point Payload showcase (Frontier's Lil' Chew Chew, two climbs, canyon viaduct, ironworks tunnel, `add_payload_system`)
+
+## Camera & Visual Capture
+
+Capture screenshots, scripted `.mp4` flythroughs, or full **60 FPS** live/in-engine videos directly from TF2:
+
+```powershell
+# Screenshot of where the user currently is + observed Hammer coordinates
+tf2-forge capture current --json
+
+# Spectator screenshot at exact Hammer coordinates aiming at a target (temporarily hides HUD & restores original value)
+tf2-forge capture shot --pos 0 -550 320 --look-at 0 0 96 -o build/captures/mid.jpg
+
+# Scripted camera orbit, linear flythrough, or automatic Payload track tour (.mp4 via ffmpeg)
+tf2-forge capture video --follow-map maps/pl_frontier_odyssey.py --frames 60 --fps 12 -o build/captures/tour.mp4
+tf2-forge capture video --orbit 0 0 96 --radius 650 --height 320 --frames 36 --fps 15 -o build/captures/orbit.mp4
+tf2-forge capture video --from -900 -300 220 --to 900 300 220 --look-at 0 0 96 --frames 36 --fps 15
+
+# Real-time 60 FPS live window recording (optionally driving a Payload cart at 1x-3x cap speed!)
+tf2-forge capture video --mode realtime --duration 12 --fps 60 --pos -420 -1120 280 --look-at -120 -640 96 --drive-cart 3 --no-hud
+
+# Deterministic 60 FPS in-engine Source startmovie capture (zero dropped frames, works even if window is obscured)
+tf2-forge capture video --mode startmovie --duration 6 --fps 60 --pos 640 -260 320 --look-at 256 160 140 --drive-cart 3 --no-hud
+
+# Full-map 60 FPS Payload capping runs (works on both custom maps and Valve stock maps like pl_frontier_final / pl_odyssey)
+tf2-forge capture payload-run pl_frontier_odyssey --camera chase --timescale 2 --json
+tf2-forge capture payload-run pl_frontier_odyssey --camera director --timescale 2 --json
+tf2-forge capture payload-run pl_frontier_final --camera surround --timescale 4 --json
+```
+
+## Live Player Controller
+
+Control a real player in TF2 (`jointeam`, `+forward`/`+jump`, waypoint walking) to verify spawn exits, doorways, and flank ramps:
+
+```powershell
+# Verify BLU and RED players can spawn and walk cleanly out of spawn
+tf2-forge player test-spawn blu --json
+tf2-forge player test-spawn red --json
+
+# Manual movement or multi-waypoint walking
+tf2-forge player join blu --class scout
+tf2-forge player move forward --duration 2.0 --yaw 0 --json
+tf2-forge player walk --to -1400 -1600 0 --to -1100 -1600 0 --json
+```
