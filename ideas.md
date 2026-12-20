@@ -18,9 +18,9 @@ A unified sandbox and creator toolkit for experimenting with **Team Fortress 2**
 | # | Idea | Scope | Status | Notes |
 |---|---|---|---|---|
 | 1 | **Asset & VPK Explorer / Catalog** | Base TF2 | `[x] Done` | Direct live reader over TF2/HL2/custom VPKs (`tf2-forge env` & `tf2-forge assets stats/search/tree/info/check/extract`), including `.mdl`/`.vtf`/`.vmt` metadata inspection. |
-| 2 | **Programmatic Map Builder & 1-Click Compiler** | Base TF2 | `[ ] Planned` | Generate `.vmf` maps from code (brushes, rooms, ramps, lighting, skybox, gamemodes, base props) and compile via `vbsp` → `vvis` → `vrad` → `bspzip`. |
+| 2 | **Programmatic Map Builder & 1-Click Compiler** | Base TF2 | `[x] Done` | Python `MapBuilder` + VMF serializer (boxes, wedges, spawn/resupply & Valve-spec KOTH prefabs), structural + asset validation, clean-dir `vbsp`/`vvis`/`vrad` compiler (`draft`/`fast`/`final`), `.lin` leak diagnostics, and starter maps. |
 | 3 | **Custom Textures, Decals, Skyboxes & Sound Packs** | Base TF2 | `[ ] Planned` | Generate/convert custom `.vtf`/`.vmt` via `vtex.exe`, plus custom hitsounds, killsounds, announcer lines, and ambient audio packed into `.bsp`. |
-| 4 | **Local Server Hosting & RCON Controller** | Base TF2 | `[ ] Planned` | Launch maps via listen server or SteamCMD Dedicated Server, control cvars/maps/bots over RCON, auto-generate `.nav` meshes, and stream console logs. |
+| 4 | **Local Server Hosting & RCON Controller** | Base TF2 | `[~] In Progress` | Local TF2 launcher + safe `-hijack` hot-reload (`tf2-forge play`) done; SteamCMD Dedicated Server, RCON controller, and automated `.nav` generation state machine still planned. |
 | 5 | **Custom TF2 HUDs & Server Config Presets** | Base TF2 | `[ ] Planned` | Generate minimal HUDs (`.res`), training configs, and custom rulesets (low-gravity, MGE/1v1, instant respawn, class limits). |
 
 ---
