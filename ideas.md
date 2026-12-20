@@ -17,7 +17,7 @@ A unified sandbox and creator toolkit for experimenting with **Team Fortress 2**
 
 | # | Idea | Scope | Status | Notes |
 |---|---|---|---|---|
-| 1 | **Asset & VPK Explorer / Catalog** | Base TF2 | `[ ] Planned` | Index local `.vpk` files so tools know all base TF2 props (`.mdl`), textures (`.vmt`), sounds, and particles. |
+| 1 | **Asset & VPK Explorer / Catalog** | Base TF2 | `[x] Done` | Direct live reader over TF2/HL2/custom VPKs (`tf2-forge env` & `tf2-forge assets stats/search/tree/info/check/extract`), including `.mdl`/`.vtf`/`.vmt` metadata inspection. |
 | 2 | **Programmatic Map Builder & 1-Click Compiler** | Base TF2 | `[ ] Planned` | Generate `.vmf` maps from code (brushes, rooms, ramps, lighting, skybox, gamemodes, base props) and compile via `vbsp` → `vvis` → `vrad` → `bspzip`. |
 | 3 | **Custom Textures, Decals, Skyboxes & Sound Packs** | Base TF2 | `[ ] Planned` | Generate/convert custom `.vtf`/`.vmt` via `vtex.exe`, plus custom hitsounds, killsounds, announcer lines, and ambient audio packed into `.bsp`. |
 | 4 | **Local Server Hosting & RCON Controller** | Base TF2 | `[ ] Planned` | Launch maps via listen server or SteamCMD Dedicated Server, control cvars/maps/bots over RCON, auto-generate `.nav` meshes, and stream console logs. |
