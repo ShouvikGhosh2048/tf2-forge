@@ -407,30 +407,35 @@ class _ConsoleLogReader:
         self.offset = log_path.stat().st_size if log_path.is_file() else 0
         self._buf = ""
 
+    def read_new_lines(self) -> list[str]:
+        """Read any newly appended complete lines from `log_path`."""
+        lines: list[str] = []
+        if self.log_path.is_file():
+            try:
+                size = self.log_path.stat().st_size
+                if size < self.offset:
+                    self.offset = 0
+                    self._buf = ""
+                if size > self.offset:
+                    with self.log_path.open("rb") as f:
+                        f.seek(self.offset)
+                        chunk = f.read(size - self.offset)
+                    self.offset += len(chunk)
+                    self._buf += chunk.decode("utf-8", errors="replace")
+                    if "\n" in self._buf:
+                        parts = self._buf.split("\n")
+                        self._buf = parts[-1]
+                        lines.extend(p.rstrip("\r") for p in parts[:-1])
+            except OSError:
+                pass
+        return lines
+
     def poll_region(self, begin_marker: str, end_marker: str, *, timeout: float = 3.0) -> list[str] | None:
         """Wait until both `begin_marker` and `end_marker` appear, returning lines strictly between them."""
         deadline = time.monotonic() + timeout
         lines: list[str] = []
         while time.monotonic() < deadline:
-            if self.log_path.is_file():
-                try:
-                    size = self.log_path.stat().st_size
-                    if size < self.offset:
-                        self.offset = 0
-                        self._buf = ""
-                    if size > self.offset:
-                        with self.log_path.open("rb") as f:
-                            f.seek(self.offset)
-                            chunk = f.read(size - self.offset)
-                        self.offset += len(chunk)
-                        self._buf += chunk.decode("utf-8", errors="replace")
-                        if "\n" in self._buf:
-                            parts = self._buf.split("\n")
-                            self._buf = parts[-1]
-                            lines.extend(p.rstrip("\r") for p in parts[:-1])
-                except OSError:
-                    pass
-
+            lines.extend(self.read_new_lines())
             region = extract_marker_region(lines, begin_marker, end_marker)
             if region is not None:
                 return region

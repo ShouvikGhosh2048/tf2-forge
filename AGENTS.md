@@ -43,6 +43,7 @@ python -m venv .venv
 | VMF primitives & `MapBuilder` (`#2`) | `src/tf2_forge/maps/vmf.py`, `src/tf2_forge/maps/builder.py` |
 | Validation & compiler (`#2`) | `src/tf2_forge/maps/validate.py`, `src/tf2_forge/maps/compiler.py` |
 | TF2 launcher & `-hijack` reload (`#4`) | `src/tf2_forge/server/launcher.py` |
+| Source RCON, `.nav` state machine & SteamCMD DS (`#4`) | `src/tf2_forge/server/rcon.py`, `src/tf2_forge/server/nav.py`, `src/tf2_forge/server/dedicated.py` |
 | Camera screenshots & flythrough video | `src/tf2_forge/server/capture.py` |
 | CLI entry point | `src/tf2_forge/cli.py` |
 | Starter map references | `maps/forge_sandbox.py`, `maps/koth_forge_arena.py`, `maps/pl_frontier_odyssey.py` |

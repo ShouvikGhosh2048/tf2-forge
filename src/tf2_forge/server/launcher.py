@@ -117,6 +117,7 @@ def _write_play_cfg(
     bots: int,
     difficulty: BotDifficulty,
     cheats: bool,
+    rcon_password: str | None = None,
 ) -> Path:
     cfg_dir = install.tf_dir / "cfg"
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -128,6 +129,9 @@ def _write_play_cfg(
     ]
     if cheats:
         lines.append("sv_cheats 1")
+    if rcon_password is not None:
+        lines.append(f'rcon_password "{rcon_password}"')
+        lines.append("sv_rcon_whitelist_address 127.0.0.1")
     if bots > 0:
         lines.append(f"tf_bot_difficulty {BOT_DIFFICULTY_VALUE[difficulty]}")
         lines.append("tf_bot_quota_mode normal")
@@ -150,20 +154,56 @@ def _check_nav_status(install: TF2Install, map_name: str, bsp_path: Path, bots: 
                 severity="warning",
                 stage="launch",
                 message=f"No navigation mesh found at {nav_path}; TF2 bots will not move until one is generated.",
-                next_action="Once the map loads, run `sv_cheats 1; nav_generate` in TF2 console (TF2 will auto-reload once done).",
+                next_action=f"Run `tf2-forge maps nav {map_name}` to generate and verify the nav mesh automatically.",
             )
         ]
-    if bsp_path.is_file() and nav_path.stat().st_mtime < bsp_path.stat().st_mtime:
+
+    from tf2_forge.server.nav import inspect_nav_file
+
+    try:
+        info = inspect_nav_file(nav_path)
+    except (OSError, ValueError) as exc:
+        return [
+            Diagnostic(
+                code="NAV_INVALID",
+                severity="warning",
+                stage="launch",
+                message=f"Navigation mesh {nav_path.name} could not be parsed: {exc}",
+                next_action=f"Regenerate with `tf2-forge maps nav {map_name} --force`.",
+            )
+        ]
+
+    if info.area_count <= 0:
+        return [
+            Diagnostic(
+                code="NAV_EMPTY",
+                severity="warning",
+                stage="launch",
+                message=f"Navigation mesh {nav_path.name} has 0 walkable areas; bots will not move.",
+                next_action=f"Check spawn/floor geometry and regenerate with `tf2-forge maps nav {map_name} --force`.",
+            )
+        ]
+
+    matches_bsp = info.matches_bsp(bsp_path)
+    if matches_bsp is False or (
+        matches_bsp is None and bsp_path.is_file() and nav_path.stat().st_mtime < bsp_path.stat().st_mtime
+    ):
         return [
             Diagnostic(
                 code="NAV_POSSIBLY_STALE",
                 severity="warning",
                 stage="launch",
-                message=f"{nav_path.name} is older than {bsp_path.name}; bot paths may be out of date if geometry changed.",
-                next_action="Run `sv_cheats 1; nav_generate` in TF2 console if layout changed.",
+                message=f"{nav_path.name} does not match current {bsp_path.name}; bot paths may be out of date.",
+                next_action=f"Regenerate with `tf2-forge maps nav {map_name} --force`.",
             )
         ]
     return []
+
+
+def _redact_secret(cmd: list[str], secret: str | None) -> list[str]:
+    if not secret:
+        return list(cmd)
+    return ["<REDACTED>" if tok == secret else tok for tok in cmd]
 
 
 def launch_or_reload_map(
@@ -178,6 +218,8 @@ def launch_or_reload_map(
     width: int = 1280,
     height: int = 720,
     insecure: bool = False,
+    rcon_password: str | None = None,
+    rcon_port: int = 27015,
     reload_timeout: float = 6.0,
 ) -> LaunchResult:
     """Launch TF2 into `map_name`, or hot-reload via `-hijack` if TF2 is already running."""
@@ -222,7 +264,14 @@ def launch_or_reload_map(
                     diagnostics=diagnostics,
                 )
 
-            _write_play_cfg(install, map_name=map_name, bots=bots, difficulty=difficulty, cheats=cheats)
+            _write_play_cfg(
+                install,
+                map_name=map_name,
+                bots=bots,
+                difficulty=difficulty,
+                cheats=cheats,
+                rcon_password=rcon_password,
+            )
             diagnostics.extend(_check_nav_status(install, map_name, dest_bsp, bots))
             cmd = [str(exe), "-game", "tf", "-hijack", "+map", map_name, "+exec", PLAY_CFG_NAME]
             subprocess.run(cmd, check=False, capture_output=True, timeout=10)
@@ -242,7 +291,14 @@ def launch_or_reload_map(
             f"Map {dest_bsp} is not installed in TF2. Pass a Python map script or build with --install first."
         )
 
-    _write_play_cfg(install, map_name=map_name, bots=bots, difficulty=difficulty, cheats=cheats)
+    _write_play_cfg(
+        install,
+        map_name=map_name,
+        bots=bots,
+        difficulty=difficulty,
+        cheats=cheats,
+        rcon_password=rcon_password,
+    )
     diagnostics.extend(_check_nav_status(install, map_name, dest_bsp, bots))
 
     if running:
@@ -274,6 +330,20 @@ def launch_or_reload_map(
         launch_args.append("-fullscreen")
     if insecure:
         launch_args.append("-insecure")
+    if rcon_password is not None:
+        launch_args.extend(
+            [
+                "-usercon",
+                "+ip",
+                "127.0.0.1",
+                "+hostport",
+                str(rcon_port),
+                "+rcon_password",
+                rcon_password,
+                "+sv_rcon_whitelist_address",
+                "127.0.0.1",
+            ]
+        )
     if cheats:
         launch_args.extend(["+sv_cheats", "1"])
     launch_args.extend(["+map", map_name, "+exec", PLAY_CFG_NAME])
@@ -291,6 +361,6 @@ def launch_or_reload_map(
         mode="launched",
         map_name=map_name,
         installed_bsp_path=dest_bsp,
-        command=cmd,
+        command=_redact_secret(cmd, rcon_password),
         diagnostics=diagnostics,
     )

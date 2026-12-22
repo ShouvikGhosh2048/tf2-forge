@@ -54,6 +54,36 @@ tf2-forge maps build maps/koth_forge_arena.py --profile fast --check-assets
 # Compile, install to tf/maps/, and launch (windowed 1280x720 by default) or hot-reload TF2 via -hijack
 tf2-forge play maps/koth_forge_arena.py --check-assets
 tf2-forge play maps/forge_sandbox.py --bots 6 --difficulty normal
+tf2-forge play maps/koth_forge_arena.py --rcon-password forge_dev
+
+# Generate and verify a TF2 .nav navigation mesh so bots navigate custom maps
+tf2-forge maps nav maps/koth_forge_arena.py --launch --json
+tf2-forge maps nav koth_forge_arena --inspect-only --json
+```
+
+## Local Dedicated Server & Source RCON (`#4`)
+
+Manage a local SteamCMD TF2 Dedicated Server (`srcds`, App ID `232250`) and send synchronous console commands over Source RCON (works with both `srcds` and local `tf2-forge play --rcon-password ...`):
+
+```powershell
+# Inspect SteamCMD / dedicated server install paths and live RCON status
+tf2-forge server status --json
+
+# Install or update TF2 Dedicated Server via SteamCMD (App ID 232250, ~15 GB)
+tf2-forge server install
+
+# Compile/sync a map and start a local LAN dedicated server with RCON
+tf2-forge server start maps/koth_forge_arena.py --bots 8 --json
+
+# Execute any Source RCON command (uses managed server state or --host/--port/--password)
+tf2-forge server rcon status --json
+tf2-forge server rcon "tf_bot_quota 10" --host 127.0.0.1 --port 27015 --password forge_dev
+
+# Sync an updated .bsp + .nav and hot-switch maps via RCON changelevel
+tf2-forge server sync maps/koth_forge_arena.py --changelevel --json
+
+# Gracefully stop the managed dedicated server via RCON quit
+tf2-forge server stop --json
 ```
 
 Starter references:

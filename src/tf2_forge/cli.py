@@ -40,7 +40,22 @@ from tf2_forge.server.controller import (
     player_walk_to,
     test_spawn_exit,
 )
+from tf2_forge.server.dedicated import (
+    DEFAULT_RCON_HOST,
+    DEFAULT_RCON_PORT,
+    find_dedicated_server,
+    find_steamcmd,
+    get_server_status,
+    install_dedicated_server,
+    load_server_state,
+    resolve_rcon_target,
+    start_dedicated_server,
+    stop_dedicated_server,
+    sync_map_to_dedicated_server,
+)
 from tf2_forge.server.launcher import BOT_DIFFICULTY_VALUE, launch_or_reload_map
+from tf2_forge.server.nav import generate_nav_mesh, inspect_nav_file
+from tf2_forge.server.rcon import rcon_exec
 
 VALID_KINDS = tuple(sorted(set(ASSET_KIND_BY_EXT.values()) | {"other"}))
 VALID_PROFILES: tuple[CompileProfile, ...] = ("draft", "fast", "final")
@@ -96,12 +111,16 @@ def cmd_env(args: argparse.Namespace) -> int:
         include_custom=not args.no_custom,
     )
     tools = {name: str(p) if (p := install.tool_path(name)) else None for name in KNOWN_TOOLS}
+    steamcmd_path = find_steamcmd()
+    ds_dir = find_dedicated_server()
 
     payload = {
         "ok": True,
         "tf2_root": str(install.root),
         "tf_dir": str(install.tf_dir),
         "bin_dir": str(install.bin_dir),
+        "steamcmd": str(steamcmd_path) if steamcmd_path else None,
+        "dedicated_server": str(ds_dir) if ds_dir else None,
         "vpk_archives": [
             {"mount": mount, "path": str(path), "size_bytes": path.stat().st_size}
             for mount, path in vpks
@@ -115,6 +134,8 @@ def cmd_env(args: argparse.Namespace) -> int:
 
     print(f"TF2 Root : {install.root}")
     print(f"Bin Dir  : {install.bin_dir}")
+    print(f"SteamCMD : {steamcmd_path or 'NOT INSTALLED'}")
+    print(f"Dedicated: {ds_dir or 'NOT INSTALLED'}")
     print(f"\nVPK Archives ({len(vpks)}):")
     for mount, path in vpks:
         print(f"  - {mount:<34} {format_bytes(path.stat().st_size):>10}")
@@ -548,6 +569,372 @@ def cmd_maps_build(args: argparse.Namespace) -> int:
     return 0 if res.ok else 1
 
 
+def cmd_maps_nav(args: argparse.Namespace) -> int:
+    install = find_tf2_install(args.tf2_dir)
+    target_path = Path(args.target)
+    is_source_file = target_path.suffix.lower() in {".py", ".vmf"} and target_path.is_file()
+
+    if is_source_file and not args.inspect_only:
+        catalog = None
+        if args.check_assets:
+            catalog = AssetCatalog.from_install(
+                install,
+                include_hl2=not args.no_hl2,
+                include_custom=not args.no_custom,
+            )
+        compile_res = compile_map(
+            target_path,
+            install,
+            build_root=args.build_dir,
+            profile=args.profile,
+            check_assets=args.check_assets,
+            install_to_tf=True,
+            catalog=catalog,
+        )
+        if not compile_res.ok:
+            if args.json:
+                print(json.dumps(compile_res.to_dict(), indent=2))
+            else:
+                print(f"[FAIL] Build failed for {compile_res.map_name}:")
+                _print_diagnostics(compile_res.diagnostics)
+            return 1
+        map_name = compile_res.map_name
+    else:
+        map_name = target_path.stem
+
+    rcon_host = args.rcon_host
+    rcon_port = args.rcon_port
+    rcon_password = args.rcon_password
+    if args.use_rcon:
+        rcon_host, rcon_port, rcon_password = resolve_rcon_target(
+            host=rcon_host,
+            port=rcon_port,
+            password=rcon_password,
+        )
+
+    effective_rcon_port = rcon_port if rcon_port is not None else DEFAULT_RCON_PORT
+    ds_dir_path: Path | None = Path(args.ds_dir) if args.ds_dir else None
+    if ds_dir_path is None and rcon_host is not None and rcon_password is not None:
+        state = load_server_state()
+        if state is not None and state.ds_dir and state.host == rcon_host and state.port == effective_rcon_port:
+            ds_dir_path = Path(state.ds_dir)
+
+    maps_dir = (ds_dir_path / "tf" / "maps") if ds_dir_path is not None else install.maps_dir
+    if args.inspect_only:
+        nav_path = target_path if target_path.suffix.lower() == ".nav" and target_path.is_file() else (maps_dir / f"{map_name}.nav")
+        bsp_path = maps_dir / f"{map_name}.bsp"
+        if not nav_path.is_file():
+            payload = {
+                "ok": False,
+                "map_name": map_name,
+                "nav_path": str(nav_path),
+                "diagnostics": [
+                    Diagnostic(
+                        code="NAV_MISSING",
+                        severity="error",
+                        stage="nav",
+                        message=f"No navigation mesh found at {nav_path}.",
+                        next_action=f"Generate one with `tf2-forge maps nav {map_name}`.",
+                    ).to_dict()
+                ],
+            }
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(f"[FAIL] No navigation mesh found at {nav_path}")
+            return 1
+
+        info = inspect_nav_file(nav_path)
+        bsp_match = info.matches_bsp(bsp_path)
+        payload = {
+            "ok": True,
+            "map_name": map_name,
+            "nav_info": info.to_dict(),
+            "bsp_size_matches": bsp_match,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+            return 0
+
+        print(f"[OK] {nav_path.name} ({format_bytes(info.file_size_bytes)})")
+        print(f"     version={info.version}.{info.sub_version}  analyzed={info.is_analyzed}  areas={info.area_count}  places={info.place_count}")
+        print(f"     save_bsp_size={info.save_bsp_size}  matches_bsp={bsp_match}")
+        return 0
+
+    res = generate_nav_mesh(
+        install,
+        map_name,
+        force=args.force,
+        incremental=args.incremental,
+        launch=args.launch,
+        reload_map=not args.no_reload,
+        timeout=args.timeout,
+        copy_to=Path(args.copy_to) if args.copy_to else None,
+        rcon_host=rcon_host,
+        rcon_port=effective_rcon_port,
+        rcon_password=rcon_password,
+        maps_dir_override=maps_dir if ds_dir_path is not None else None,
+    )
+
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print(f"[FAIL] Nav generation failed for `{map_name}` (state={res.state}, transport={res.transport}):")
+        _print_diagnostics(res.diagnostics)
+        return 1
+
+    label = "Up to date" if res.state == "up_to_date" else "Generated"
+    print(f"[OK] {label} nav mesh for `{map_name}` ({res.elapsed_seconds:.1f}s via {res.transport}) -> {res.nav_path}")
+    if res.nav_info:
+        print(
+            f"     version={res.nav_info.version}.{res.nav_info.sub_version}  "
+            f"analyzed={res.nav_info.is_analyzed}  areas={res.nav_info.area_count}  "
+            f"bsp_match={res.bsp_size_matches}"
+        )
+    if res.copied_to:
+        print(f"     copied_to: {res.copied_to}")
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# `server` dedicated hosting & RCON commands
+# ---------------------------------------------------------------------------
+
+
+def _resolve_optional_build_target(
+    target: str,
+    args: argparse.Namespace,
+) -> tuple[str, Path | None, TF2Install | None, int | None]:
+    """Build `.py`/`.vmf` map targets when passed to `server start`/`server sync`."""
+    target_path = Path(target)
+    is_source_file = target_path.suffix.lower() in {".py", ".vmf"} and target_path.is_file()
+    install: TF2Install | None = None
+    try:
+        install = find_tf2_install(args.tf2_dir)
+    except FileNotFoundError:
+        install = None
+
+    if is_source_file:
+        if install is None:
+            raise FileNotFoundError(
+                "Building a .py/.vmf map script requires a local TF2 installation for vbsp/vvis/vrad."
+            )
+        catalog = None
+        if args.check_assets:
+            catalog = AssetCatalog.from_install(
+                install,
+                include_hl2=not args.no_hl2,
+                include_custom=not args.no_custom,
+            )
+        compile_res = compile_map(
+            target_path,
+            install,
+            build_root=args.build_dir,
+            profile=args.profile,
+            check_assets=args.check_assets,
+            install_to_tf=False,
+            catalog=catalog,
+        )
+        if not compile_res.ok or compile_res.bsp_path is None:
+            if args.json:
+                print(json.dumps(compile_res.to_dict(), indent=2))
+            else:
+                print(f"[FAIL] Build failed for {compile_res.map_name}:")
+                _print_diagnostics(compile_res.diagnostics)
+            return compile_res.map_name, None, install, 1
+        return compile_res.map_name, compile_res.bsp_path, install, None
+
+    if target_path.suffix.lower() == ".bsp" and target_path.is_file():
+        return target_path.stem, target_path, install, None
+    return target_path.stem, None, install, None
+
+
+def cmd_server_status(args: argparse.Namespace) -> int:
+    res = get_server_status(
+        host=args.host,
+        port=args.port,
+        password=args.password,
+        ds_dir=Path(args.ds_dir) if args.ds_dir else None,
+        timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0
+
+    print(f"SteamCMD         : {res.steamcmd_path or 'NOT INSTALLED'}")
+    print(f"Dedicated Server : {res.ds_dir or 'NOT INSTALLED'}")
+    print(f"Managed Running  : {res.managed_running}")
+    if res.state:
+        print(f"  PID / Target   : {res.state.pid} ({res.state.host}:{res.state.port}, map={res.state.map_name})")
+        if res.state.log_path:
+            print(f"  Log            : {res.state.log_path}")
+    print(f"RCON Connected   : {res.rcon_connected} ({res.host}:{res.port})")
+    if res.server_status:
+        st = res.server_status
+        print(
+            f"  Live Status    : map={st.map_name}  players={st.humans} humans, {st.bots} bots "
+            f"({st.max_players} max)"
+        )
+        if st.hostname:
+            print(f"  Hostname       : {st.hostname}")
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+def cmd_server_install(args: argparse.Namespace) -> int:
+    res = install_dedicated_server(
+        ds_dir=Path(args.ds_dir) if args.ds_dir else None,
+        steamcmd_path=Path(args.steamcmd) if args.steamcmd else None,
+        download_steamcmd=not args.no_download_steamcmd,
+        validate=not args.no_validate,
+        timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print("[FAIL] TF2 Dedicated Server installation failed:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+    print(f"[OK] Installed TF2 Dedicated Server -> {res.ds_dir} ({res.srcds_path})")
+    return 0
+
+
+def cmd_server_start(args: argparse.Namespace) -> int:
+    map_name, bsp_path, client_install, fail_rc = _resolve_optional_build_target(args.target, args)
+    if fail_rc is not None:
+        return fail_rc
+
+    res = start_dedicated_server(
+        map_name,
+        ds_dir=Path(args.ds_dir) if args.ds_dir else None,
+        bsp_path=bsp_path,
+        client_install=client_install,
+        host=args.host,
+        port=args.port,
+        rcon_password=args.password,
+        hostname=args.hostname,
+        maxplayers=args.maxplayers,
+        bots=args.bots,
+        difficulty=args.difficulty,
+        cheats=args.cheats,
+        sv_lan=not args.public,
+        insecure=args.insecure,
+        wait_ready=not args.no_wait,
+        ready_timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print(f"[FAIL] Could not start dedicated server on `{map_name}`:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+
+    assert res.state is not None
+    print(
+        f"[OK] Started TF2 Dedicated Server (PID {res.state.pid}) on {res.state.host}:{res.state.port} "
+        f"map=`{map_name}` rcon_ready={res.rcon_ready}"
+    )
+    if res.state.log_path:
+        print(f"     Log: {res.state.log_path}")
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+def cmd_server_stop(args: argparse.Namespace) -> int:
+    res = stop_dedicated_server(timeout=args.timeout, force=args.force)
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print("[FAIL] Could not stop managed dedicated server:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+    print("[OK] Stopped managed TF2 Dedicated Server.")
+    if res.diagnostics:
+        _print_diagnostics(res.diagnostics)
+    return 0
+
+
+def cmd_server_sync(args: argparse.Namespace) -> int:
+    map_name, bsp_path, client_install, fail_rc = _resolve_optional_build_target(args.target, args)
+    if fail_rc is not None:
+        return fail_rc
+
+    state = load_server_state()
+    ds_dir = find_dedicated_server(args.ds_dir or (state.ds_dir if state and state.ds_dir else None))
+    if ds_dir is None:
+        diag = Diagnostic(
+            code="SRCDS_NOT_FOUND",
+            severity="error",
+            stage="server",
+            message="Could not locate TF2 Dedicated Server directory.",
+            next_action="Run `tf2-forge server install` or pass `--ds-dir <path>`.",
+        )
+        if args.json:
+            print(json.dumps({"ok": False, "diagnostics": [diag.to_dict()]}, indent=2))
+        else:
+            print(f"[FAIL] {diag.message}")
+            print(f"       Next: {diag.next_action}")
+        return 1
+
+    host, port, pw = resolve_rcon_target(host=args.host, port=args.port, password=args.password)
+    res = sync_map_to_dedicated_server(
+        ds_dir,
+        map_name,
+        bsp_path=bsp_path,
+        client_install=client_install,
+        rcon_host=host if args.changelevel else None,
+        rcon_port=port if args.changelevel else None,
+        rcon_password=pw if args.changelevel else None,
+        changelevel=args.changelevel,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0 if res["ok"] else 1
+
+    if not res["ok"]:
+        print(f"[FAIL] Could not sync `{map_name}` to dedicated server:")
+        for d in res.get("diagnostics", []):
+            print(f"  [ERROR] {d['code']}: {d['message']}")
+        return 1
+    print(f"[OK] Synced `{map_name}` -> {res['installed_bsp_path']}")
+    if res["installed_nav_path"]:
+        print(f"     Nav: {res['installed_nav_path']}")
+    if res["changed_level"]:
+        print(f"     RCON: changelevel {map_name} sent.")
+    return 0
+
+
+def cmd_server_rcon(args: argparse.Namespace) -> int:
+    host, port, pw = resolve_rcon_target(host=args.host, port=args.port, password=args.password)
+    command = " ".join(args.rcon_command).strip()
+    if not command:
+        raise ValueError("RCON command must not be empty.")
+    res = rcon_exec(command, host=host, port=port, password=pw, timeout=args.timeout)
+    if args.json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print(f"[FAIL] RCON `{command}` failed on {host}:{port}:")
+        _print_diagnostics(res.diagnostics)
+        return 1
+    if res.output:
+        print(res.output, end="" if res.output.endswith("\n") else "\n")
+    return 0
+
+
 def cmd_play(args: argparse.Namespace) -> int:
     install = find_tf2_install(args.tf2_dir)
     target = args.target
@@ -596,6 +983,8 @@ def cmd_play(args: argparse.Namespace) -> int:
         width=args.width,
         height=args.height,
         insecure=args.insecure,
+        rcon_password=args.rcon_password,
+        rcon_port=args.rcon_port,
     )
 
     if args.json:
@@ -1165,6 +1554,106 @@ def build_parser() -> argparse.ArgumentParser:
     p_mbuild.add_argument("--json", action="store_true", help="Output as JSON.")
     p_mbuild.set_defaults(func=cmd_maps_build)
 
+    p_mnav = maps_sub.add_parser(
+        "nav",
+        help="Generate, verify, or inspect a TF2 .nav navigation mesh for bots.",
+    )
+    p_mnav.add_argument(
+        "target",
+        help="Map name (e.g. koth_forge_arena), .py/.vmf map script (auto-built), or .nav file (with --inspect-only).",
+    )
+    p_mnav.add_argument("--inspect-only", action="store_true", help="Inspect existing .nav header without generating.")
+    p_mnav.add_argument("--force", action="store_true", help="Regenerate even if an up-to-date .nav already exists.")
+    p_mnav.add_argument("--incremental", action="store_true", help="Use nav_generate_incremental + nav_analyze + nav_save.")
+    p_mnav.add_argument("--launch", action="store_true", help="Launch TF2 automatically if not already running.")
+    p_mnav.add_argument("--no-reload", action="store_true", help="Skip reloading the map before nav_generate.")
+    p_mnav.add_argument("--timeout", type=float, default=180.0, help="Nav generation timeout in seconds (default: 180).")
+    p_mnav.add_argument("--copy-to", default=None, help="Optional extra destination path to copy the verified .nav.")
+    p_mnav.add_argument("--use-rcon", action="store_true", help="Drive nav_generate via RCON (uses managed server state if host/password omitted).")
+    p_mnav.add_argument("--rcon-host", default=None, help="RCON host (enables RCON transport when paired with --rcon-password).")
+    p_mnav.add_argument("--rcon-port", type=int, default=None, help=f"RCON port (default: {DEFAULT_RCON_PORT}).")
+    p_mnav.add_argument("--rcon-password", default=None, help="RCON password.")
+    p_mnav.add_argument("--ds-dir", default=None, help="Dedicated server root directory (when generating nav on srcds).")
+    p_mnav.add_argument("--profile", choices=VALID_PROFILES, default="fast", help="Compile profile if target is .py/.vmf.")
+    p_mnav.add_argument("--check-assets", action="store_true", help="Validate assets if compiling .py/.vmf.")
+    p_mnav.add_argument("--build-dir", default="build", help="Build staging directory (default: build).")
+    p_mnav.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_mnav.set_defaults(func=cmd_maps_nav)
+
+    # `tf2-forge server ...`
+    p_srv = subparsers.add_parser(
+        "server",
+        help="Manage a local TF2 Dedicated Server (SteamCMD/srcds) and execute Source RCON commands.",
+    )
+    srv_sub = p_srv.add_subparsers(dest="server_command", required=True)
+
+    p_sstat = srv_sub.add_parser("status", help="Show SteamCMD/srcds paths, managed server state, and live RCON status.")
+    p_sstat.add_argument("--host", default=None, help=f"RCON host (default: managed state or {DEFAULT_RCON_HOST}).")
+    p_sstat.add_argument("--port", type=int, default=None, help=f"RCON port (default: managed state or {DEFAULT_RCON_PORT}).")
+    p_sstat.add_argument("--password", default=None, help="RCON password (default: managed state or TF2_FORGE_RCON_PASSWORD).")
+    p_sstat.add_argument("--ds-dir", default=None, help="Explicit TF2 Dedicated Server directory.")
+    p_sstat.add_argument("--timeout", type=float, default=3.0, help="RCON status timeout in seconds (default: 3).")
+    p_sstat.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_sstat.set_defaults(func=cmd_server_status)
+
+    p_sinst = srv_sub.add_parser("install", help="Install or update TF2 Dedicated Server (App ID 232250) via SteamCMD.")
+    p_sinst.add_argument("--ds-dir", default=None, help="Target install directory for TF2 Dedicated Server.")
+    p_sinst.add_argument("--steamcmd", default=None, help="Path to existing steamcmd executable.")
+    p_sinst.add_argument("--no-download-steamcmd", action="store_true", help="Fail instead of auto-downloading SteamCMD on Windows.")
+    p_sinst.add_argument("--no-validate", action="store_true", help="Skip SteamCMD `validate` step.")
+    p_sinst.add_argument("--timeout", type=float, default=1800.0, help="SteamCMD timeout in seconds (default: 1800).")
+    p_sinst.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_sinst.set_defaults(func=cmd_server_install)
+
+    p_sstart = srv_sub.add_parser("start", help="Start a local TF2 Dedicated Server (srcds) with RCON enabled.")
+    p_sstart.add_argument("target", help="Map name, .bsp, or .py/.vmf map script (auto-compiled & synced).")
+    p_sstart.add_argument("--ds-dir", default=None, help="TF2 Dedicated Server directory (auto-detected if omitted).")
+    p_sstart.add_argument("--host", default=DEFAULT_RCON_HOST, help=f"Bind/RCON IP (default: {DEFAULT_RCON_HOST}).")
+    p_sstart.add_argument("--port", type=int, default=DEFAULT_RCON_PORT, help=f"Server/RCON port (default: {DEFAULT_RCON_PORT}).")
+    p_sstart.add_argument("--password", default=None, help="RCON password (auto-generated securely if omitted).")
+    p_sstart.add_argument("--hostname", default="TF2 Forge Local Server", help="Server hostname.")
+    p_sstart.add_argument("--maxplayers", type=int, default=24, help="Max player slots (default: 24).")
+    p_sstart.add_argument("--bots", type=int, default=0, help="Initial tf_bot_quota (default: 0).")
+    p_sstart.add_argument("--difficulty", choices=VALID_DIFFICULTIES, default="normal", help="Bot difficulty (default: normal).")
+    p_sstart.add_argument("--cheats", action="store_true", help="Enable sv_cheats 1.")
+    p_sstart.add_argument("--public", action="store_true", help="Set sv_lan 0 (default is sv_lan 1 for safe local dev).")
+    p_sstart.add_argument("--insecure", action="store_true", help="Pass -insecure (disables VAC).")
+    p_sstart.add_argument("--no-wait", action="store_true", help="Return immediately without waiting for RCON readiness.")
+    p_sstart.add_argument("--timeout", type=float, default=35.0, help="RCON readiness timeout in seconds (default: 35).")
+    p_sstart.add_argument("--profile", choices=VALID_PROFILES, default="fast", help="Compile profile if target is .py/.vmf.")
+    p_sstart.add_argument("--check-assets", action="store_true", help="Validate assets if compiling .py/.vmf.")
+    p_sstart.add_argument("--build-dir", default="build", help="Build staging directory (default: build).")
+    p_sstart.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_sstart.set_defaults(func=cmd_server_start)
+
+    p_sstop = srv_sub.add_parser("stop", help="Gracefully stop the managed TF2 Dedicated Server via RCON quit.")
+    p_sstop.add_argument("--timeout", type=float, default=10.0, help="Wait timeout in seconds (default: 10).")
+    p_sstop.add_argument("--force", action="store_true", help="Terminate the managed srcds PID if graceful RCON quit times out.")
+    p_sstop.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_sstop.set_defaults(func=cmd_server_stop)
+
+    p_ssync = srv_sub.add_parser("sync", help="Sync a map's .bsp (and .nav) into the dedicated server and optionally changelevel.")
+    p_ssync.add_argument("target", help="Map name, .bsp, or .py/.vmf map script.")
+    p_ssync.add_argument("--ds-dir", default=None, help="TF2 Dedicated Server directory.")
+    p_ssync.add_argument("--changelevel", action="store_true", help="Switch the running server to this map via RCON changelevel.")
+    p_ssync.add_argument("--host", default=None, help="RCON host.")
+    p_ssync.add_argument("--port", type=int, default=None, help="RCON port.")
+    p_ssync.add_argument("--password", default=None, help="RCON password.")
+    p_ssync.add_argument("--profile", choices=VALID_PROFILES, default="fast", help="Compile profile if target is .py/.vmf.")
+    p_ssync.add_argument("--check-assets", action="store_true", help="Validate assets if compiling .py/.vmf.")
+    p_ssync.add_argument("--build-dir", default="build", help="Build staging directory (default: build).")
+    p_ssync.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_ssync.set_defaults(func=cmd_server_sync)
+
+    p_srcon = srv_sub.add_parser("rcon", help="Execute a console command on a TF2 server over Source RCON.")
+    p_srcon.add_argument("rcon_command", nargs="+", help="Console command to execute (e.g. status, changelevel koth_forge_arena).")
+    p_srcon.add_argument("--host", default=None, help=f"RCON host (default: managed state or {DEFAULT_RCON_HOST}).")
+    p_srcon.add_argument("--port", type=int, default=None, help=f"RCON port (default: managed state or {DEFAULT_RCON_PORT}).")
+    p_srcon.add_argument("--password", default=None, help="RCON password (default: managed state or TF2_FORGE_RCON_PASSWORD).")
+    p_srcon.add_argument("--timeout", type=float, default=5.0, help="RCON timeout in seconds (default: 5).")
+    p_srcon.add_argument("--json", action="store_true", help="Output as JSON.")
+    p_srcon.set_defaults(func=cmd_server_rcon)
+
     # `tf2-forge play <target>`
     p_play = subparsers.add_parser(
         "play",
@@ -1189,6 +1678,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_play.add_argument("--width", type=int, default=1280, help="Window width in windowed mode (default: 1280).")
     p_play.add_argument("--height", type=int, default=720, help="Window height in windowed mode (default: 720).")
     p_play.add_argument("--insecure", action="store_true", help="Pass -insecure (disables VAC for local dev).")
+    p_play.add_argument(
+        "--rcon-password",
+        default=None,
+        help="Enable local listen-server RCON (-usercon) with this password.",
+    )
+    p_play.add_argument(
+        "--rcon-port",
+        type=int,
+        default=DEFAULT_RCON_PORT,
+        help=f"Listen-server hostport when --rcon-password is set (default: {DEFAULT_RCON_PORT}).",
+    )
     p_play.add_argument("--json", action="store_true", help="Output as JSON.")
     p_play.set_defaults(func=cmd_play)
 
