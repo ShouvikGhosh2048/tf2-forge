@@ -592,6 +592,7 @@ const state = {
   pins: [],
   mode: "fly", // "fly" | "2d"
   renderMode: "shaded", // "shaded" | "textured"
+  renderModeInitialized: false,
   pinMode: false,
   ghostPinPos: null,     // live surface-snapped hover preview while in Pin mode
   pendingPinPos: null,   // locked ghost pin while composing a new pin note
@@ -1662,6 +1663,9 @@ function drawLineBuffer(key, mvp) {
   const stride = 7 * 4;
   const locPos = gl.getAttribLocation(progLine, "aPos");
   const locCol = gl.getAttribLocation(progLine, "aColor");
+  for (let i = 0; i < 3; i++) {
+    if (i !== locPos && i !== locCol) gl.disableVertexAttribArray(i);
+  }
   gl.enableVertexAttribArray(locPos);
   gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, stride, 0);
   gl.enableVertexAttribArray(locCol);
@@ -2698,6 +2702,8 @@ function applyUrlCameraOverride() {
   const texParam = qs.get("textured");
   if (texParam === "1" || texParam === "true") {
     setRenderMode("textured", { silent: true });
+  } else if (texParam === "0" || texParam === "false") {
+    setRenderMode("shaded", { silent: true });
   }
   const camParam = qs.get("cam");
   if (camParam) {
@@ -3156,6 +3162,12 @@ function applyScene(sc, { preserveCamera = false } = {}) {
   }
 
   rebuildSceneBuffers();
+  if (!state.renderModeInitialized) {
+    state.renderModeInitialized = true;
+    if (glTextures.size > 0) {
+      setRenderMode("textured", { silent: true });
+    }
+  }
   rebuildSelectionBuffer();
   rebuildGhostPinBuffer();
   buildLayerUI();

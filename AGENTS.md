@@ -52,6 +52,11 @@ python -m venv .venv
 | Payload map design skill | `.agents/skills/tf2-payload-maps/SKILL.md` |
 | Pre-merge review skill | `.agents/skills/sol-loop/SKILL.md` |
 | Web / UI design skill | `.agents/skills/frontend-design/SKILL.md` |
+| Commit attribution skill | `.agents/skills/agent-commit-attribution/SKILL.md` |
+
+## Commit Attribution Rule (`agent-commit-attribution`)
+
+- Whenever committing changes, follow `.agents/skills/agent-commit-attribution/SKILL.md` / `.claude/skills/agent-commit-attribution/SKILL.md` and append a GitHub `Co-authored-by: <Model Name> <<email>>` trailer (preceded by a blank line) at the bottom of the commit message so your model/agent name shows up on GitHub (e.g., `Co-authored-by: Gemini 4 Neon <gemini-4-neon@google.com>`).
 
 ## Pre-Merge Review Rule (`sol-loop` with GPT-6.1 Sol)
 

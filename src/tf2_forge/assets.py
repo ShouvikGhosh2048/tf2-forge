@@ -215,9 +215,13 @@ class AssetCatalog:
             return hit
 
         # Convenience: allow Hammer material names like `concrete/concretewall011d`
-        if not norm.startswith("materials/") and "." not in norm.rsplit("/", 1)[-1]:
-            return self._entries.get(f"materials/{norm}.vmt")
-        if norm.startswith("materials/") and not norm.endswith(".vmt") and "." not in norm.rsplit("/", 1)[-1]:
+        # or shorthand VMT paths like `water/water_well_beneath.vmt`
+        if not norm.startswith("materials/"):
+            if norm.endswith(".vmt"):
+                return self._entries.get(f"materials/{norm}")
+            if "." not in norm.rsplit("/", 1)[-1]:
+                return self._entries.get(f"materials/{norm}.vmt")
+        elif not norm.endswith(".vmt") and "." not in norm.rsplit("/", 1)[-1]:
             return self._entries.get(f"{norm}.vmt")
         return None
 
@@ -504,6 +508,7 @@ def parse_vmt_text(text: str) -> dict[str, Any]:
     shader: str | None = None
     params: dict[str, str] = {}
     depth = 0
+    subblock_name: str | None = None
     i = 0
     n = len(tokens)
 
@@ -513,6 +518,8 @@ def parse_vmt_text(text: str) -> dict[str, Any]:
             depth += 1 if tok == "{" else -1
             if depth < 0:
                 depth = 0
+            if depth < 2:
+                subblock_name = None
             i += 1
             continue
 
@@ -524,6 +531,7 @@ def parse_vmt_text(text: str) -> dict[str, Any]:
 
         if depth == 1:
             if i + 1 < n and tokens[i + 1] == ("{", True):
+                subblock_name = tok.lower()
                 depth = 2
                 i += 2
                 continue
@@ -531,6 +539,24 @@ def parse_vmt_text(text: str) -> dict[str, Any]:
                 key = tok.lower()
                 val = tokens[i + 1][0].strip()
                 if (key.startswith(("$", "%")) or key == "include") and key not in params:
+                    params[key] = val
+                i += 2
+                continue
+
+        if (
+            depth == 2
+            and shader is not None
+            and shader.lower() == "patch"
+            and subblock_name in ("replace", "insert")
+        ):
+            if i + 1 < n and tokens[i + 1] == ("{", True):
+                depth = 3
+                i += 2
+                continue
+            if i + 1 < n and not tokens[i + 1][1]:
+                key = tok.lower()
+                val = tokens[i + 1][0].strip()
+                if key.startswith(("$", "%")) and (subblock_name == "replace" or key not in params):
                     params[key] = val
                 i += 2
                 continue

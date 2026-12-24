@@ -2,18 +2,34 @@
 
 from __future__ import annotations
 
+import io
 import json
 import struct
 import tempfile
 import threading
 import unittest
 import urllib.request
+import zipfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 
+from tf2_forge.assets import AssetCatalog, AssetEntry, parse_vmt_text
+from tf2_forge.bsp import LUMP_ENTITIES, LUMP_TEXDATA_STRING_DATA, VBSP_MAGIC
 from tf2_forge.cli import build_parser, main as cli_main
 from tf2_forge.maps.builder import MapBuilder
+from tf2_forge.preview.bsp_scene import (
+    LUMP_EDGES,
+    LUMP_FACES,
+    LUMP_MODELS,
+    LUMP_PAKFILE,
+    LUMP_PLANES,
+    LUMP_SURFEDGES,
+    LUMP_TEXDATA,
+    LUMP_TEXDATA_STRING_TABLE,
+    LUMP_TEXINFO,
+    LUMP_VERTEXES,
+)
 from tf2_forge.preview.nav_mesh import parse_nav_mesh
 from tf2_forge.preview.scene import brush_to_faces, build_preview_scene, parse_vmf_file
 from tf2_forge.preview.server import create_preview_server, export_standalone_html
@@ -234,6 +250,154 @@ class TestPreviewExtractorsAndServer(unittest.TestCase):
         dec2 = decode_vtf_to_png(dxt1_vtf, max_dim=128)
         self.assertIsNotNone(dec2)
         self.assertTrue(dec2[4].startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_vmt_patch_replace_and_catalog_shorthand_vmt(self) -> None:
+        parsed = parse_vmt_text(
+            '"patch"\n{\n  "include" "materials/base/mat.vmt"\n  "replace"\n  {\n    "$basetexture" "custom/override"\n  }\n}\n'
+        )
+        self.assertEqual((parsed["shader"] or "").lower(), "patch")
+        self.assertEqual(parsed["params"]["include"], "materials/base/mat.vmt")
+        self.assertEqual(parsed["params"]["$basetexture"], "custom/override")
+
+        entry = AssetEntry(
+            path="materials/water/water_well_beneath.vmt",
+            extension="vmt",
+            kind="material",
+            source="test",
+            size=10,
+        )
+        cat = AssetCatalog({entry.path: entry}, ["test"])
+        self.assertIs(cat.get("WATER/WATER_WELL_BENEATH.VMT"), entry)
+        self.assertIs(cat.get("water/water_well_beneath"), entry)
+
+    def test_bsp_pakfile_textures_and_visible_func_brush_extraction(self) -> None:
+        # Build a minimal valid VBSP v20 with:
+        # - model 0 (worldspawn): 1 quad face using a packed custom material (`greek/marble_floor`)
+        # - model 1 (func_brush): 1 quad face offset by origin (0, 0, 128) using a WVT patch material
+        # - Lump 40 pakfile ZIP packing both VMTs and an RGBA8888 4x4 VTF
+        hdr_vtf = bytearray(64)
+        struct.pack_into("<4sIIIHHIIHH", hdr_vtf, 0, b"VTF\x00", 7, 2, 64, 4, 4, 0, 1, 0, 0)
+        struct.pack_into("<iBiBB", hdr_vtf, 52, FMT_RGBA8888, 1, -1, 0, 0)
+        vtf_bytes = bytes(hdr_vtf) + bytes([180, 170, 150, 255] * 16)
+
+        pak_buf = io.BytesIO()
+        with zipfile.ZipFile(pak_buf, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr(
+                "materials/greek/marble_floor.vmt",
+                'LightmappedGeneric\n{\n\t$basetexture "greek/marble_floor"\n}\n',
+            )
+            zf.writestr(
+                "materials/maps/pl_pak_test/nature/cliff_blend_wvt_patch.vmt",
+                '"LightmappedGeneric"\n{\n\t"$basetexture" "greek/marble_floor"\n}\n',
+            )
+            zf.writestr("materials/greek/marble_floor.vtf", vtf_bytes)
+        pak_bytes = pak_buf.getvalue()
+
+        ent_text = (
+            '{\n"classname" "worldspawn"\n"skyname" "sky_tf2_04"\n}\n'
+            '{\n"classname" "func_brush"\n"model" "*1"\n"origin" "0 0 128"\n}\n'
+        ).encode("latin-1")
+
+        # 8 vertices: 4 for world floor (Z=0), 4 for func_brush local quad (Z=0 -> world Z=128)
+        verts_data = b"".join(
+            struct.pack("<3f", *p)
+            for p in (
+                (0.0, 0.0, 0.0), (128.0, 0.0, 0.0), (128.0, 128.0, 0.0), (0.0, 128.0, 0.0),
+                (0.0, 0.0, 0.0), (64.0, 0.0, 0.0), (64.0, 64.0, 0.0), (0.0, 64.0, 0.0),
+            )
+        )
+        # Edge 0 dummy, edges 1..4 world quad, edges 5..8 func_brush quad
+        edges_data = b"".join(
+            struct.pack("<2H", a, b)
+            for a, b in (
+                (0, 0),
+                (0, 1), (1, 2), (2, 3), (3, 0),
+                (4, 5), (5, 6), (6, 7), (7, 4),
+            )
+        )
+        surfedges_data = struct.pack("<8i", 1, 2, 3, 4, 5, 6, 7, 8)
+        planes_data = struct.pack("<3ffi", 0.0, 0.0, 1.0, 0.0, 2)
+
+        str_entries = [b"greek/marble_floor", b"maps/pl_pak_test/nature/cliff_blend_wvt_patch"]
+        str_data = bytearray()
+        str_offsets: list[int] = []
+        for s in str_entries:
+            str_offsets.append(len(str_data))
+            str_data.extend(s + b"\x00")
+        str_table_data = struct.pack(f"<{len(str_offsets)}i", *str_offsets)
+
+        texdata_data = b"".join(
+            struct.pack("<3fiiiii", 0.5, 0.5, 0.5, idx, 512, 512, 512, 512)
+            for idx in range(2)
+        )
+        texinfo_data = b"".join(
+            struct.pack(
+                "<16fii",
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0,
+                idx,
+            )
+            for idx in range(2)
+        )
+        faces_data = b"".join(
+            struct.pack(
+                "<HBBihhhh4Bif4iihhI",
+                0, 0, 0, first_edge, 4, ti, -1, 0,
+                0, 0, 0, 0, 0, 1.0,
+                0, 0, 0, 0, 0, 0, 0, 0,
+            )
+            for first_edge, ti in ((0, 0), (4, 1))
+        )
+        models_data = b"".join(
+            struct.pack("<3f3f3fiii", 0, 0, 0, 128, 128, 128, 0, 0, 0, 0, first_f, 1)
+            for first_f in (0, 1)
+        )
+
+        lump_payloads: dict[int, bytes] = {
+            LUMP_ENTITIES: ent_text,
+            LUMP_PLANES: planes_data,
+            LUMP_TEXDATA: texdata_data,
+            LUMP_VERTEXES: verts_data,
+            LUMP_TEXINFO: texinfo_data,
+            LUMP_FACES: faces_data,
+            LUMP_EDGES: edges_data,
+            LUMP_SURFEDGES: surfedges_data,
+            LUMP_MODELS: models_data,
+            LUMP_PAKFILE: pak_bytes,
+            LUMP_TEXDATA_STRING_DATA: bytes(str_data),
+            LUMP_TEXDATA_STRING_TABLE: str_table_data,
+        }
+
+        header_size = 8 + 64 * 16 + 4
+        body = bytearray()
+        lump_headers = [(0, 0, 0, 0)] * 64
+        for idx, data in lump_payloads.items():
+            off = header_size + len(body)
+            body.extend(data)
+            lump_headers[idx] = (off, len(data), 0, 0)
+
+        bsp_bytes = bytearray(struct.pack("<4sI", VBSP_MAGIC, 20))
+        for lh in lump_headers:
+            bsp_bytes.extend(struct.pack("<IIII", *lh))
+        bsp_bytes.extend(struct.pack("<I", 1))  # map revision
+        bsp_bytes.extend(body)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bsp_path = Path(tmp) / "pl_pak_test.bsp"
+            bsp_path.write_bytes(bytes(bsp_bytes))
+
+            scene = build_preview_scene(bsp_path, catalog=None, include_prop_meshes=False)
+            self.assertEqual(scene.map_name, "pl_pak_test")
+            # Both worldspawn face and visible func_brush face (2 triangles each = 4 triangles)
+            self.assertEqual(scene.stats["bsp_triangle_count"], 4)
+            self.assertIn("GREEK/MARBLE_FLOOR", scene.textures)
+            self.assertIn("NATURE/CLIFF_BLEND_WVT_PATCH", scene.textures)
+            self.assertEqual(scene.stats["textures_loaded"], 2)
+            # func_brush quad should be translated up to Z=128
+            self.assertAlmostEqual(scene.bounds_max[2], 128.0, places=1)
 
 
 if __name__ == "__main__":

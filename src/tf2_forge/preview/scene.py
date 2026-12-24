@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from tf2_forge.config import TF2Install
 from tf2_forge.maps.builder import load_map_script
 from tf2_forge.maps.validate import Diagnostic, validate_vmf_structure
 from tf2_forge.maps.vmf import Brush, Connection, Entity, Side, VMFMap, Vec3, _cross, _dot, _length, _sub
-from tf2_forge.preview.bsp_scene import extract_bsp_preview_geometry
+from tf2_forge.preview.bsp_scene import extract_bsp_preview_geometry, open_bsp_pak_overlay
 from tf2_forge.preview.mdl_mesh import extract_mdl_mesh
 from tf2_forge.preview.nav_mesh import NavMeshData, parse_nav_mesh, parse_nav_mesh_bytes
 from tf2_forge.preview.vtf_decode import decode_material_texture
@@ -882,144 +883,190 @@ def build_preview_scene(
     bsp_world_uvs: list[float] = []
     bsp_world_mats: list[str] = []
     bsp_world_tri_mats: list[int] = []
-    if bsp_geo is not None:
-        bsp_world_verts = bsp_geo["world_verts_flat"]
-        bsp_world_uvs = bsp_geo.get("world_uvs_flat", [])
-        bsp_world_mats = bsp_geo.get("world_mat_table", [])
-        bsp_world_tri_mats = bsp_geo.get("world_tri_mats", [])
-        all_mins.append(bsp_geo["bounds_min"])
-        all_maxs.append(bsp_geo["bounds_max"])
 
-        # Convert BSP entities into the same entity + I/O + Payload track representation
-        tmp_vmf = VMFMap(skyname=bsp_geo["skyname"])
-        model_bounds = bsp_geo["model_bounds"]
-        for re_ent in bsp_geo["raw_entities"]:
-            props = dict(re_ent["properties"])
-            cls = re_ent["classname"]
-            # Filter noisy ambient/rendering point entities on giant Valve BSPs to keep scene crisp
-            low_cls = cls.lower()
-            if low_cls in (
-                "light",
-                "light_spot",
-                "env_cubemap",
-                "info_overlay",
-                "infodecal",
-                "env_soundscape",
-                "ambient_generic",
-                "keyframe_rope",
-                "move_rope",
-                "env_sprite",
-                "info_particle_system",
-                "prop_detail",
-            ):
-                continue
-            if "origin" not in props and props.get("model") in model_bounds:
-                mb_min, mb_max = model_bounds[props["model"]]
-                props["origin"] = (
-                    f"{(mb_min[0] + mb_max[0]) * 0.5:.1f} "
-                    f"{(mb_min[1] + mb_max[1]) * 0.5:.1f} "
-                    f"{(mb_min[2] + mb_max[2]) * 0.5:.1f}"
-                )
-            conns: list[Connection] = []
-            for out_name, raw_val in re_ent["raw_connections"]:
-                sep = "\x1b" if "\x1b" in raw_val else ","
-                parts = raw_val.split(sep)
-                if len(parts) >= 2:
-                    conns.append(
-                        Connection(
-                            output=out_name,
-                            target=parts[0],
-                            input_name=parts[1],
-                            param=parts[2] if len(parts) > 2 else "",
+    with ExitStack() as stack:
+        effective_catalog: Any = catalog
+        if bsp_geo is not None and source_str is not None:
+            # Mount the BSP's embedded Lump 40 pakfile on top of TF2 VPKs so community/packed
+            # materials, VTF textures, and custom static props render identically to in-game.
+            effective_catalog = stack.enter_context(
+                open_bsp_pak_overlay(source_str, base_catalog=catalog)
+            )
+
+        if bsp_geo is not None:
+            bsp_world_verts = bsp_geo["world_verts_flat"]
+            bsp_world_uvs = bsp_geo.get("world_uvs_flat", [])
+            bsp_world_mats = bsp_geo.get("world_mat_table", [])
+            bsp_world_tri_mats = bsp_geo.get("world_tri_mats", [])
+            all_mins.append(bsp_geo["bounds_min"])
+            all_maxs.append(bsp_geo["bounds_max"])
+
+            # Convert BSP entities into the same entity + I/O + Payload track representation
+            tmp_vmf = VMFMap(skyname=bsp_geo["skyname"])
+            model_bounds = bsp_geo["model_bounds"]
+            for re_ent in bsp_geo["raw_entities"]:
+                props = dict(re_ent["properties"])
+                cls = re_ent["classname"]
+                # Filter noisy ambient/rendering point entities on giant Valve BSPs to keep scene crisp
+                low_cls = cls.lower()
+                if low_cls in (
+                    "light",
+                    "light_spot",
+                    "env_cubemap",
+                    "info_overlay",
+                    "infodecal",
+                    "env_soundscape",
+                    "ambient_generic",
+                    "keyframe_rope",
+                    "move_rope",
+                    "env_sprite",
+                    "info_particle_system",
+                    "prop_detail",
+                ):
+                    continue
+                if "origin" not in props and props.get("model") in model_bounds:
+                    mb_min, mb_max = model_bounds[props["model"]]
+                    props["origin"] = (
+                        f"{(mb_min[0] + mb_max[0]) * 0.5:.1f} "
+                        f"{(mb_min[1] + mb_max[1]) * 0.5:.1f} "
+                        f"{(mb_min[2] + mb_max[2]) * 0.5:.1f}"
+                    )
+                conns: list[Connection] = []
+                for out_name, raw_val in re_ent["raw_connections"]:
+                    sep = "\x1b" if "\x1b" in raw_val else ","
+                    parts = raw_val.split(sep)
+                    if len(parts) >= 2:
+                        conns.append(
+                            Connection(
+                                output=out_name,
+                                target=parts[0],
+                                input_name=parts[1],
+                                param=parts[2] if len(parts) > 2 else "",
+                            )
                         )
-                    )
-            tmp_vmf.entities.append(Entity(classname=cls, properties=props, connections=conns))
+                tmp_vmf.entities.append(Entity(classname=cls, properties=props, connections=conns))
 
-        # Add static props from Game Lump `sprp` (skip tiny detail/lightcone/grass props on huge maps)
-        unique_models_bsp: set[str] = set()
-        for ent in tmp_vmf.entities:
-            mstr = ent.properties.get("model", "")
-            if mstr and mstr.lower().endswith(".mdl"):
-                unique_models_bsp.add(mstr.replace("\\", "/").lstrip("/").lower())
-        for sp in bsp_geo["static_props"]:
-            mpath = sp["model"]
-            if any(tok in mpath for tok in ("light_cone", "spotlight", "grass", "weed", "shrub", "fern")):
-                continue
-            unique_models_bsp.add(mpath)
-            org = sp["origin"]
-            ang = sp["angles"]
-            tmp_vmf.entities.append(
-                Entity(
-                    classname="prop_static",
-                    properties={
-                        "model": mpath,
-                        "origin": f"{org[0]:.1f} {org[1]:.1f} {org[2]:.1f}",
-                        "angles": f"{ang[0]:.1f} {ang[1]:.1f} {ang[2]:.1f}",
-                    },
+            # Add static props from Game Lump `sprp` (skip tiny detail/lightcone/grass props on huge maps)
+            unique_models_bsp: set[str] = set()
+            for ent in tmp_vmf.entities:
+                mstr = ent.properties.get("model", "")
+                if mstr and mstr.lower().endswith(".mdl"):
+                    unique_models_bsp.add(mstr.replace("\\", "/").lstrip("/").lower())
+            for sp in bsp_geo["static_props"]:
+                mpath = sp["model"]
+                if any(tok in mpath for tok in ("light_cone", "spotlight", "grass", "weed", "shrub", "fern")):
+                    continue
+                unique_models_bsp.add(mpath)
+                org = sp["origin"]
+                ang = sp["angles"]
+                tmp_vmf.entities.append(
+                    Entity(
+                        classname="prop_static",
+                        properties={
+                            "model": mpath,
+                            "origin": f"{org[0]:.1f} {org[1]:.1f} {org[2]:.1f}",
+                            "angles": f"{ang[0]:.1f} {ang[1]:.1f} {ang[2]:.1f}",
+                        },
+                    )
                 )
-            )
 
-        if include_prop_meshes and catalog is not None:
-            for model_key in sorted(unique_models_bsp):
-                mesh = extract_mdl_mesh(catalog, model_key, preferred_lod=2, max_triangles=1200)
-                if mesh is not None:
-                    prop_meshes[model_key] = mesh.to_dict()
+            if include_prop_meshes and effective_catalog is not None:
+                for model_key in sorted(unique_models_bsp):
+                    mesh = extract_mdl_mesh(effective_catalog, model_key, preferred_lod=2, max_triangles=1200)
+                    if mesh is not None:
+                        prop_meshes[model_key] = mesh.to_dict()
 
-        target_positions_b: dict[str, Vec3] = {}
-        ent_centers_b: list[Vec3] = []
-        for ent in tmp_vmf.entities:
-            org = _parse_vec3_str(ent.properties.get("origin")) or (0.0, 0.0, 0.0)
-            ent_centers_b.append(org)
-            tname = ent.properties.get("targetname", "")
-            if tname:
-                target_positions_b[tname] = org
-            target_positions_b.setdefault(ent.classname, org)
+            target_positions_b: dict[str, Vec3] = {}
+            ent_centers_b: list[Vec3] = []
+            for ent in tmp_vmf.entities:
+                org = _parse_vec3_str(ent.properties.get("origin")) or (0.0, 0.0, 0.0)
+                ent_centers_b.append(org)
+                tname = ent.properties.get("targetname", "")
+                if tname:
+                    target_positions_b[tname] = org
+                target_positions_b.setdefault(ent.classname, org)
 
-        for e_idx, ent in enumerate(tmp_vmf.entities):
-            org = ent_centers_b[e_idx]
-            cat, color = _classify_entity(ent)
-            angles = _parse_vec3_str(ent.properties.get("angles")) or (0.0, 0.0, 0.0)
-            model_str = ent.properties.get("model", "")
-            model_key = model_str.replace("\\", "/").lstrip("/").lower() if model_str.lower().endswith(".mdl") else None
-            tname = ent.properties.get("targetname", "")
-            ent_id = f"ent_{e_idx + 1}"
-            entities_out.append(
-                {
-                    "id": ent_id,
-                    "classname": ent.classname,
-                    "targetname": tname,
-                    "category": cat,
-                    "color": color,
-                    "origin": [round(org[0], 1), round(org[1], 1), round(org[2], 1)],
-                    "angles": [round(angles[0], 1), round(angles[1], 1), round(angles[2], 1)],
-                    "model": model_key,
-                    "mins": None,
-                    "maxs": None,
-                    "faces": [],
-                    "properties": dict(ent.properties),
-                    "connections": [
-                        {"output": c.output, "target": c.target, "input": c.input_name, "parameter": c.param, "delay": c.delay}
-                        for c in ent.connections
-                    ],
-                }
-            )
-            for c_idx, conn in enumerate(ent.connections):
-                dst_pos = target_positions_b.get(conn.target)
-                if dst_pos is not None and _length(_sub(dst_pos, org)) > 1.0:
-                    io_out.append(
-                        {
-                            "id": f"io_{e_idx}_{c_idx}",
-                            "source_id": ent_id,
-                            "source_name": tname or ent.classname,
-                            "output": conn.output,
-                            "target": conn.target,
-                            "input": conn.input_name,
-                            "parameter": conn.param,
-                            "from": [round(org[0], 1), round(org[1], 1), round(org[2], 1)],
-                            "to": [round(dst_pos[0], 1), round(dst_pos[1], 1), round(dst_pos[2], 1)],
-                        }
-                    )
-        payload_track = _extract_payload_track(tmp_vmf)
+            for e_idx, ent in enumerate(tmp_vmf.entities):
+                org = ent_centers_b[e_idx]
+                cat, color = _classify_entity(ent)
+                angles = _parse_vec3_str(ent.properties.get("angles")) or (0.0, 0.0, 0.0)
+                model_str = ent.properties.get("model", "")
+                model_key = model_str.replace("\\", "/").lstrip("/").lower() if model_str.lower().endswith(".mdl") else None
+                tname = ent.properties.get("targetname", "")
+                ent_id = f"ent_{e_idx + 1}"
+                entities_out.append(
+                    {
+                        "id": ent_id,
+                        "classname": ent.classname,
+                        "targetname": tname,
+                        "category": cat,
+                        "color": color,
+                        "origin": [round(org[0], 1), round(org[1], 1), round(org[2], 1)],
+                        "angles": [round(angles[0], 1), round(angles[1], 1), round(angles[2], 1)],
+                        "model": model_key,
+                        "mins": None,
+                        "maxs": None,
+                        "faces": [],
+                        "properties": dict(ent.properties),
+                        "connections": [
+                            {"output": c.output, "target": c.target, "input": c.input_name, "parameter": c.param, "delay": c.delay}
+                            for c in ent.connections
+                        ],
+                    }
+                )
+                for c_idx, conn in enumerate(ent.connections):
+                    dst_pos = target_positions_b.get(conn.target)
+                    if dst_pos is not None and _length(_sub(dst_pos, org)) > 1.0:
+                        io_out.append(
+                            {
+                                "id": f"io_{e_idx}_{c_idx}",
+                                "source_id": ent_id,
+                                "source_name": tname or ent.classname,
+                                "output": conn.output,
+                                "target": conn.target,
+                                "input": conn.input_name,
+                                "parameter": conn.param,
+                                "from": [round(org[0], 1), round(org[1], 1), round(org[2], 1)],
+                                "to": [round(dst_pos[0], 1), round(dst_pos[1], 1), round(dst_pos[2], 1)],
+                            }
+                        )
+            payload_track = _extract_payload_track(tmp_vmf)
+
+        # Decode real TF2 `.vtf` textures for world brushes, BSP faces, and 3D props
+        textures: dict[str, dict[str, Any]] = {}
+        if include_textures and effective_catalog is not None:
+            world_ordered_mats: list[str] = []
+            prop_ordered_mats: list[str] = []
+            seen_mats: set[str] = set()
+
+            def _queue_mat(raw_mat: str, bucket: list[str]) -> None:
+                key = (raw_mat or "").replace("\\", "/").strip().lstrip("/").upper()
+                if not key or key.startswith("TOOLS/") or key in seen_mats:
+                    return
+                seen_mats.add(key)
+                bucket.append(key)
+
+            for b in brushes_out:
+                if b["category"] in ("skybox", "trigger", "clip"):
+                    continue
+                for f in b.get("faces", []):
+                    _queue_mat(f.get("material", ""), world_ordered_mats)
+            for bsp_m in bsp_world_mats:
+                _queue_mat(bsp_m, world_ordered_mats)
+            for pm in prop_meshes.values():
+                for sm in pm.get("submeshes", []):
+                    _queue_mat(sm.get("material", ""), prop_ordered_mats)
+
+            # Never truncate world brush materials; decode prop materials up to a generous total budget.
+            total_budget = max(512, len(world_ordered_mats))
+            mats_to_decode = world_ordered_mats + prop_ordered_mats[: max(0, total_budget - len(world_ordered_mats))]
+
+            # Crisp 128px mips for custom/authored maps; lean 64px mips for massive stock BSPs (>80 textures)
+            max_dim = 64 if len(mats_to_decode) > 80 else 128
+            for mat_key in mats_to_decode:
+                decoded = decode_material_texture(effective_catalog, mat_key, max_dim=max_dim)
+                if decoded is not None:
+                    textures[mat_key] = decoded.to_dict()
 
     # Expand world bounds with nav areas if nav-only preview
     if nav_data is not None:
@@ -1155,37 +1202,6 @@ def build_preview_scene(
                 "team": "blu",
             }
         )
-
-    # Decode real TF2 `.vtf` textures for world brushes, BSP faces, and 3D props
-    textures: dict[str, dict[str, Any]] = {}
-    if include_textures and catalog is not None:
-        ordered_mats: list[str] = []
-        seen_mats: set[str] = set()
-
-        def _queue_mat(raw_mat: str) -> None:
-            key = (raw_mat or "").replace("\\", "/").strip().lstrip("/").upper()
-            if not key or key.startswith("TOOLS/") or key in seen_mats:
-                return
-            seen_mats.add(key)
-            ordered_mats.append(key)
-
-        for b in brushes_out:
-            if b["category"] in ("skybox", "trigger", "clip"):
-                continue
-            for f in b.get("faces", []):
-                _queue_mat(f.get("material", ""))
-        for bsp_m in bsp_world_mats:
-            _queue_mat(bsp_m)
-        for pm in prop_meshes.values():
-            for sm in pm.get("submeshes", []):
-                _queue_mat(sm.get("material", ""))
-
-        # Crisp 128px mips for custom/authored maps; lean 64px mips for massive stock BSPs (>80 textures)
-        max_dim = 64 if len(ordered_mats) > 80 else 128
-        for mat_key in ordered_mats[:180]:
-            decoded = decode_material_texture(catalog, mat_key, max_dim=max_dim)
-            if decoded is not None:
-                textures[mat_key] = decoded.to_dict()
 
     stats = {
         "brush_count": len(brushes_out) if brushes_out else (bsp_geo["face_count"] + bsp_geo["disp_count"] if bsp_geo else 0),
