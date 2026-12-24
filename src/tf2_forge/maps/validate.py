@@ -128,8 +128,9 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
             if not side.material.upper().startswith("TOOLS/TOOLSSKYBOX"):
                 all_sky = False
             n = plane_outward_normal(side.p1, side.p2, side.p3)
-            if _length(n) >= 1e-6:
-                planes.append((side.p1, n))
+            nlen = _length(n)
+            if math.isfinite(nlen) and nlen >= 1e-6:
+                planes.append((side.p1, (n[0] / nlen, n[1] / nlen, n[2] / nlen)))
             for pt in (side.p1, side.p2, side.p3):
                 if all(math.isfinite(c) for c in pt):
                     for axis in range(3):
@@ -148,7 +149,7 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
                 return False
         return True
 
-    targetnames: dict[str, str] = {}
+    targetnames: set[str] = set()
     spawn_teams: set[str] = set()
     has_light = False
 
@@ -156,7 +157,7 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
         _check_id(ent.entity_id, f"entity {ent.classname}")
         tname = ent.properties.get("targetname")
         if tname:
-            targetnames[tname] = ent.classname
+            targetnames.add(tname)
         if ent.classname == "info_player_teamspawn":
             spawn_teams.add(ent.properties.get("TeamNum", "0"))
         if ent.classname in ("light", "light_environment", "light_spot"):

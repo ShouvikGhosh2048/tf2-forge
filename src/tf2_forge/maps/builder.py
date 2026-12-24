@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import math
+import sys
 from pathlib import Path
 from typing import Any, Literal, Sequence
 
@@ -151,8 +153,8 @@ class MapBuilder:
 
         if axis == "x":
             c = (x0 + x1) * 0.5 if opening_center is None else opening_center
-            ox0 = max(x0, c - opening_width * 0.5)
-            ox1 = min(x1, c + opening_width * 0.5)
+            ox0 = min(max(x0, c - opening_width * 0.5), x1)
+            ox1 = max(min(x1, c + opening_width * 0.5), x0)
             if ox0 > x0:
                 brushes.append(self.add_box((x0, y0, z0), (ox0, y1, z1), material, label=f"{label}_left"))
             if ox1 < x1:
@@ -161,8 +163,8 @@ class MapBuilder:
                 brushes.append(self.add_box((ox0, y0, oz1), (ox1, y1, z1), material, label=f"{label}_top"))
         elif axis == "y":
             c = (y0 + y1) * 0.5 if opening_center is None else opening_center
-            oy0 = max(y0, c - opening_width * 0.5)
-            oy1 = min(y1, c + opening_width * 0.5)
+            oy0 = min(max(y0, c - opening_width * 0.5), y1)
+            oy1 = max(min(y1, c + opening_width * 0.5), y0)
             if oy0 > y0:
                 brushes.append(self.add_box((x0, y0, z0), (x1, oy0, z1), material, label=f"{label}_left"))
             if oy1 < y1:
@@ -185,8 +187,6 @@ class MapBuilder:
         skip_segments: set[int] | None = None,
     ) -> list[Brush]:
         """Lay real 3D TF2 steel railroad props (`track_straight_*`) along all segments & slopes."""
-        import math
-
         brushes: list[Brush] = []
         skip = skip_segments or set()
         rail_pieces: tuple[tuple[float, str], ...] = (
@@ -222,8 +222,13 @@ class MapBuilder:
                         if remaining >= plen - 8.0:
                             chosen_len, chosen_mdl = plen, pmdl
                             break
-                    center_d = min(seg_len - chosen_len * 0.5, dist + chosen_len * 0.5)
-                    center_d = max(chosen_len * 0.5, center_d)
+                    if chosen_len >= seg_len:
+                        center_d = seg_len * 0.5
+                    else:
+                        center_d = max(
+                            chosen_len * 0.5,
+                            min(seg_len - chosen_len * 0.5, dist + chosen_len * 0.5),
+                        )
                     px = x0 + ux * center_d
                     py = y0 + uy * center_d
                     pz = z0 + uz * center_d + 2.0
@@ -236,6 +241,8 @@ class MapBuilder:
 
         hw = width * 0.5
         for idx in range(len(path_points) - 1):
+            if idx in skip:
+                continue
             x0, y0, z0 = path_points[idx]
             x1, y1, z1 = path_points[idx + 1]
             if abs(z1 - z0) > 1e-3:
@@ -493,9 +500,9 @@ class MapBuilder:
             ey0 = max(y0, cy - exit_width * 0.5)
             ey1 = min(y1, cy + exit_width * 0.5)
             ez1 = min(z1, z0 + exit_height)
-            if ey0 > y0:
+            if ey0 > y0 - t:
                 self.add_box((wx0, y0 - t, z0), (wx1, ey0, z1), wall_material)
-            if ey1 < y1:
+            if ey1 < y1 + t:
                 self.add_box((wx0, ey1, z0), (wx1, y1 + t, z1), wall_material)
             if ez1 < z1:
                 self.add_box((wx0, ey0, ez1), (wx1, ey1, z1), wall_material)
@@ -538,9 +545,9 @@ class MapBuilder:
             ex0 = max(x0, cx - exit_width * 0.5)
             ex1 = min(x1, cx + exit_width * 0.5)
             ez1 = min(z1, z0 + exit_height)
-            if ex0 > x0:
+            if ex0 > x0 - t:
                 self.add_box((x0 - t, wy0, z0), (ex0, wy1, z1), wall_material)
-            if ex1 < x1:
+            if ex1 < x1 + t:
                 self.add_box((ex1, wy0, z0), (x1 + t, wy1, z1), wall_material)
             if ez1 < z1:
                 self.add_box((ex0, wy0, ez1), (ex1, wy1, z1), wall_material)
@@ -632,7 +639,7 @@ class MapBuilder:
             lo = max(y0 + 64.0, ey0 + 48.0)
             hi = min(y1 - 64.0, ey1 - 48.0)
             if hi < lo:
-                lo = hi = min(max(cy, y0 + 64.0), y1 - 64.0)
+                lo = hi = cy
             per_row = (count + len(row_xs) - 1) // len(row_xs)
             for i in range(count):
                 r_idx = i // per_row
@@ -656,7 +663,7 @@ class MapBuilder:
             lo = max(x0 + 64.0, ex0 + 48.0)
             hi = min(x1 - 64.0, ex1 - 48.0)
             if hi < lo:
-                lo = hi = min(max(cx, x0 + 64.0), x1 - 64.0)
+                lo = hi = cx
             per_row = (count + len(row_ys) - 1) // len(row_ys)
             for i in range(count):
                 r_idx = i // per_row
@@ -915,11 +922,9 @@ class MapBuilder:
             timer_length: Round timer duration in seconds (default 360).
             setup_length: Pre-round setup gate duration in seconds (default 0 for instant play).
             time_bonus_per_cap: Seconds added to `team_round_timer` per non-final checkpoint.
-            max_speed: `func_tracktrain` max speed in HU/s (default 110).
+            max_speed: `func_tracktrain` max speed in HU/s (default 100.0).
             draw_railbed: Lay visual `CONCRETE/CONCRETE_TRACK001` strips along flat cardinal segments.
         """
-        import math
-
         if len(path_points) < 2:
             raise ValueError("Payload track requires at least 2 path_points.")
         if not (1 <= len(checkpoints) <= 8):
@@ -1115,13 +1120,13 @@ class MapBuilder:
         self.vmf.add_entity(round_timer)
 
         # 2. Control points + track_midcap pads for every checkpoint
-        cp_by_node_idx: dict[int, tuple[int, str, str, str]] = {}
+        cp_by_node_idx: dict[int, tuple[int, str]] = {}
         cp_names: list[str] = []
         for cp_ordinal, (node_idx, cp_label) in enumerate(checkpoints, start=1):
             cp_name = f"pl_cp_{cp_ordinal}"
             cp_model_name = f"pl_cp_model_{cp_ordinal}"
             cp_names.append(cp_name)
-            cp_by_node_idx[node_idx] = (cp_ordinal, cp_name, cp_model_name, cp_label)
+            cp_by_node_idx[node_idx] = (cp_ordinal, cp_model_name)
 
             px, py, pz = path_points[node_idx]
             prev_x, prev_y, _ = path_points[node_idx - 1]
@@ -1261,7 +1266,7 @@ class MapBuilder:
                 _add_rollback_guard(node, 0, initially_armed=True)
 
             if i in cp_by_node_idx:
-                cp_ordinal, cp_name, cp_model_name, _ = cp_by_node_idx[i]
+                cp_ordinal, cp_model_name = cp_by_node_idx[i]
                 is_final = cp_ordinal == len(checkpoints)
                 node.add_connection("OnPass", cap_area_name, "CaptureCurrentCP", refire=1)
                 node.add_connection("OnPass", cp_model_name, "Skin", "1", refire=1)
@@ -1696,15 +1701,23 @@ def load_map_script(script_path: str | Path) -> VMFMap:
         raise RuntimeError(f"Could not load Python module from: {path}")
 
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    prev_module = sys.modules.get(module_name)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
 
-    build_fn = getattr(module, "build", None)
-    if not callable(build_fn):
-        raise ValueError(
-            f"Map script {path.name} must define a callable `build() -> VMFMap` entry point."
-        )
+        build_fn = getattr(module, "build", None)
+        if not callable(build_fn):
+            raise ValueError(
+                f"Map script {path.name} must define a callable `build() -> VMFMap` entry point."
+            )
 
-    result = build_fn()
+        result = build_fn()
+    finally:
+        if prev_module is None:
+            sys.modules.pop(module_name, None)
+        else:
+            sys.modules[module_name] = prev_module
     if isinstance(result, MapBuilder):
         return result.build()
     if isinstance(result, VMFMap):

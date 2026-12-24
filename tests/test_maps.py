@@ -21,7 +21,7 @@ from tf2_forge.maps.compiler import (
     safe_install_bsp,
 )
 from tf2_forge.maps.validate import validate_vmf_assets, validate_vmf_structure
-from tf2_forge.maps.vmf import Brush, Entity, Side, VMFMap, _dot, plane_outward_normal
+from tf2_forge.maps.vmf import Brush, Entity, Side, VMFMap, _dot, _fmt_num, plane_outward_normal
 from tf2_forge.server.launcher import launch_or_reload_map
 from tf2_forge.vpk import VPK_INLINE_ARCHIVE
 from tests.test_vpk import _build_vpk_dir
@@ -232,7 +232,12 @@ class TestVMFGeometryAndValidation(unittest.TestCase):
 
     def test_starter_map_scripts_load_cleanly_and_cli_json_errors(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
-        for name in ("forge_sandbox.py", "koth_forge_arena.py", "pl_frontier_odyssey.py"):
+        for name in (
+            "forge_sandbox.py",
+            "koth_forge_arena.py",
+            "pl_frontier_odyssey.py",
+            "pl_pinecrest_sluice.py",
+        ):
             vmf = load_map_script(repo_root / "maps" / name)
             errors = [d for d in validate_vmf_structure(vmf) if d.severity == "error"]
             self.assertEqual(errors, [], f"{name} had structural errors: {errors}")
@@ -311,6 +316,103 @@ class TestVMFGeometryAndValidation(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertFalse(payload["ok"])
         self.assertIn("error", payload)
+
+    def test_vmf_formatting_and_duplicate_id_guard(self) -> None:
+        self.assertEqual(_fmt_num(-1e-5), "0")
+        self.assertEqual(_fmt_num(-0.00004), "0")
+        self.assertEqual(_fmt_num(-0.0001), "-0.0001")
+
+        vmf = VMFMap()
+        vmf.world_properties["id"] = "999"
+        vmf.add_world_brush(Brush.box((0, 0, 0), (64, 64, 64)))
+        vmf.add_entity(Entity(classname="info_target", properties={"id": "777", "origin": "32 32 32"}))
+        text = vmf.to_vmf_text()
+        self.assertNotIn('"id" "999"', text)
+        self.assertNotIn('"id" "777"', text)
+
+    def test_builder_edge_cases_railbed_wall_opening_spawn_and_dataclass_loader(self) -> None:
+        # 1. Flat railbed respects skip_segments; short 3D rail segments center on midpoint
+        m = MapBuilder()
+        flat = m.add_track_railbed(
+            [(0, 0, 0), (256, 0, 0), (512, 0, 0)],
+            use_3d_rails=False,
+            skip_segments={0},
+        )
+        self.assertEqual(len(flat), 1)
+        self.assertEqual(flat[0].label, "track_seg_1")
+
+        m3d = MapBuilder()
+        m3d.add_track_railbed([(0, 0, 0), (24, 0, 0)], use_3d_rails=True)
+        self.assertEqual(len(m3d.vmf.entities), 1)
+        self.assertEqual(m3d.vmf.entities[0].properties["origin"], "12 0 2")
+
+        # 2. Out-of-bounds opening_center stays within wall bounds
+        m_wall = MapBuilder()
+        wall_brushes = m_wall.add_wall_with_opening(
+            (0, 0, 0), (256, 32, 128), axis="x", opening_center=-500, opening_width=64
+        )
+        self.assertEqual(len(wall_brushes), 1)
+        xs = [pt[0] for side in wall_brushes[0].sides for pt in (side.p1, side.p2, side.p3)]
+        self.assertEqual((min(xs), max(xs)), (0.0, 256.0))
+
+        # 3. Full-width spawn room exit keeps corner pillars & narrow room centers spawns inside room
+        m_room = MapBuilder()
+        m_room.add_skybox_shell((-512, -512, 0), (512, 512, 512))
+        m_room.add_sun()
+        m_room.add_spawn_room(
+            "red", (-200, -48, 0), (0, 48, 160), exit_face="+x", exit_width=128, spawn_count=2
+        )
+        vmf_room = m_room.build()
+        self.assertEqual([d for d in validate_vmf_structure(vmf_room) if d.severity == "error"], [])
+        spawn_ys = [
+            float(e.properties["origin"].split()[1])
+            for e in vmf_room.entities
+            if e.classname == "info_player_teamspawn"
+        ]
+        self.assertEqual(spawn_ys, [0.0, 0.0])
+
+        # 4. load_map_script supports @dataclass with future annotations
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "dc_map.py"
+            script.write_text(
+                "from __future__ import annotations\n"
+                "from dataclasses import dataclass\n"
+                "from tf2_forge.maps import MapBuilder, VMFMap\n"
+                "@dataclass\n"
+                "class Cfg:\n"
+                "    size: int = 128\n"
+                "def build() -> VMFMap:\n"
+                "    c = Cfg()\n"
+                "    m = MapBuilder()\n"
+                "    m.add_skybox_shell((-c.size, -c.size, 0), (c.size, c.size, c.size))\n"
+                "    return m.build()\n",
+                encoding="utf-8",
+            )
+            loaded = load_map_script(script)
+            self.assertEqual(len(loaded.world_brushes), 6)
+
+    def test_compile_validates_suffix_and_profile_before_wiping_build_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tf_root = root / "TF2"
+            (tf_root / "tf").mkdir(parents=True)
+            build_root = root / "build"
+            existing = build_root / "bad_input"
+            existing.mkdir(parents=True)
+            sentinel = existing / "keep.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+
+            bad_src = root / "bad_input.txt"
+            bad_src.write_text("not a map", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compile_map(bad_src, TF2Install(root=tf_root), build_root=build_root)
+            self.assertTrue(sentinel.is_file())
+
+            py_src = root / "bad_input.py"
+            py_src.write_text("def build(): pass\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compile_map(py_src, TF2Install(root=tf_root), build_root=build_root, profile="bogus")  # type: ignore[arg-type]
+            self.assertTrue(sentinel.is_file())
 
 
 if __name__ == "__main__":

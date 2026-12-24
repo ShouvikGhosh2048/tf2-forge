@@ -20,6 +20,7 @@ from tf2_forge.bsp import (
     SPRP_LUMP_ID,
     VBSP_MAGIC,
     extract_bsp_palette,
+    extract_bsp_payload_info,
     normalize_bsp_material,
 )
 from tf2_forge.cli import main as cli_main
@@ -158,6 +159,42 @@ class TestBSPPalette(unittest.TestCase):
             bad.write_bytes(b"NOPE_NOT_VBSP")
             with self.assertRaises(BSPFormatError):
                 extract_bsp_palette(bad)
+
+            # Valid magic/version but truncated lump directory raises BSPFormatError (not struct.error)
+            trunc = Path(tmp) / "trunc.bsp"
+            trunc.write_bytes(struct.pack("<4sI", VBSP_MAGIC, 20) + b"\x00" * 32)
+            with self.assertRaises(BSPFormatError):
+                extract_bsp_palette(trunc)
+            with self.assertRaises(BSPFormatError):
+                extract_bsp_payload_info(trunc)
+
+    def test_extract_payload_info_case_insensitive_keys_and_nodes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            entities = (
+                '{\n"classname" "team_train_watcher"\n"targetname" "watcher_disabled"\n'
+                '"startdisabled" "1"\n"train" "old_cart"\n"start_node" "x1"\n"goal_node" "x2"\n}\n'
+                '{\n"classname" "team_train_watcher"\n"targetname" "watcher_active"\n'
+                '"startdisabled" "0"\n"train" "Cart_Main"\n"start_node" "Path_Start"\n'
+                '"goal_node" "Path_Goal"\n"linked_pathtrack_1" "Path_Goal"\n"linked_cp_1" "cp_final"\n}\n'
+                '{\n"classname" "func_tracktrain"\n"targetname" "cart_main"\n"origin" "10 20 30"\n}\n'
+                '{\n"classname" "path_track"\n"targetname" "path_start"\n"origin" "0 0 0"\n"target" "PATH_GOAL"\n}\n'
+                '{\n"classname" "path_track"\n"targetname" "path_goal"\n"origin" "100 0 0"\n}\n'
+                '{\n"classname" "team_round_timer"\n"targetname" "timer_off"\n"startdisabled" "1"\n"setup_length" "99"\n}\n'
+                '{\n"classname" "team_round_timer"\n"targetname" "timer_on"\n"startdisabled" "0"\n"setup_length" "45"\n}\n'
+            )
+            bsp_path = Path(tmp) / "pl_case.bsp"
+            bsp_path.write_bytes(
+                _build_synthetic_bsp(entities_text=entities, materials=[], static_props=[])
+            )
+            info = extract_bsp_payload_info(bsp_path)
+            self.assertEqual(info.watcher_name, "watcher_active")
+            self.assertEqual(info.timer_name, "timer_on")
+            self.assertEqual(info.setup_length, 45)
+            self.assertEqual(info.ride_origin, (10.0, 20.0, 30.0))
+            self.assertEqual(len(info.path_points), 2)
+            self.assertAlmostEqual(info.total_track_length, 100.0)
+            self.assertEqual(len(info.checkpoints), 1)
+            self.assertEqual(info.checkpoints[0].cp_name, "cp_final")
 
 
 if __name__ == "__main__":

@@ -203,14 +203,23 @@ def load_server_state(state_path: Path = DEFAULT_SERVER_STATE_PATH) -> ManagedSe
 
 def save_server_state(state: ManagedServerState, state_path: Path = DEFAULT_SERVER_STATE_PATH) -> None:
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = state_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state.to_storage_dict(), indent=2), encoding="utf-8")
-    if sys.platform != "win32":
+    tmp = state_path.with_name(f"{state_path.name}.{os.getpid()}.tmp")
+    payload = json.dumps(state.to_storage_dict(), indent=2)
+    try:
+        if sys.platform != "win32":
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+        else:
+            tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, state_path)
+    except OSError:
         try:
-            os.chmod(tmp, 0o600)
+            if tmp.exists():
+                tmp.unlink()
         except OSError:
             pass
-    os.replace(tmp, state_path)
+        raise
 
 
 def clear_server_state(state_path: Path = DEFAULT_SERVER_STATE_PATH) -> None:
@@ -226,12 +235,16 @@ def is_srcds_pid_running(pid: int) -> bool:
     if pid <= 0:
         return False
     if sys.platform == "win32":
-        proc = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return False
         out = (proc.stdout or "").strip()
         if not out or "no tasks are running" in out.lower():
             return False
@@ -249,8 +262,9 @@ def _download_steamcmd_windows(target_dir: Path) -> Path:
     """Download and safely extract official Windows SteamCMD zip into `target_dir`."""
     target_dir.mkdir(parents=True, exist_ok=True)
     zip_path = target_dir / "steamcmd.zip"
-    urllib.request.urlretrieve(STEAMCMD_WIN_URL, zip_path)
     try:
+        with urllib.request.urlopen(STEAMCMD_WIN_URL, timeout=60) as resp, zip_path.open("wb") as out:
+            shutil.copyfileobj(resp, out)
         resolved_root = target_dir.resolve()
         with zipfile.ZipFile(zip_path, "r") as zf:
             for member in zf.infolist():
@@ -260,7 +274,8 @@ def _download_steamcmd_windows(target_dir: Path) -> Path:
             zf.extractall(resolved_root)
     finally:
         try:
-            zip_path.unlink()
+            if zip_path.exists():
+                zip_path.unlink()
         except OSError:
             pass
     exe = target_dir / "steamcmd.exe"
@@ -412,7 +427,13 @@ def _write_dedicated_cfg(
     else:
         lines.append("tf_bot_quota 0")
 
-    cfg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = "\n".join(lines) + "\n"
+    if sys.platform != "win32":
+        fd = os.open(cfg_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    else:
+        cfg_path.write_text(text, encoding="utf-8")
     return cfg_path
 
 
@@ -442,7 +463,8 @@ def sync_map_to_dedicated_server(
     installed_bsp: Path | None = None
     if src_bsp is not None and src_bsp.is_file():
         dest_bsp = ds_maps / f"{map_name}.bsp"
-        safe_install_bsp(src_bsp, dest_bsp)
+        if src_bsp.resolve() != dest_bsp.resolve():
+            safe_install_bsp(src_bsp, dest_bsp)
         installed_bsp = dest_bsp
     elif (ds_maps / f"{map_name}.bsp").is_file():
         installed_bsp = ds_maps / f"{map_name}.bsp"
@@ -478,7 +500,18 @@ def sync_map_to_dedicated_server(
     installed_nav: Path | None = None
     if src_nav is not None and src_nav.is_file():
         dest_nav = ds_maps / f"{map_name}.nav"
-        shutil.copy2(src_nav, dest_nav)
+        if src_nav.resolve() != dest_nav.resolve():
+            tmp_nav = dest_nav.with_name(f"{dest_nav.name}.forge_tmp")
+            try:
+                shutil.copy2(src_nav, tmp_nav)
+                os.replace(tmp_nav, dest_nav)
+            except OSError:
+                try:
+                    if tmp_nav.exists():
+                        tmp_nav.unlink()
+                except OSError:
+                    pass
+                raise
         installed_nav = dest_nav
 
     changed_level = False
@@ -544,7 +577,18 @@ class DedicatedServerResult:
 def _redact_command(cmd: list[str], secret: str) -> list[str]:
     if not secret:
         return list(cmd)
-    return ["<REDACTED>" if token == secret else token for token in cmd]
+    redacted: list[str] = []
+    redact_next = False
+    for token in cmd:
+        if redact_next:
+            redacted.append("<REDACTED>")
+            redact_next = False
+        elif token.lower() == "+rcon_password":
+            redacted.append(token)
+            redact_next = True
+        else:
+            redacted.append(token)
+    return redacted
 
 
 def start_dedicated_server(
@@ -711,7 +755,7 @@ def start_dedicated_server(
     if wait_ready:
         deadline = time.monotonic() + max(5.0, ready_timeout)
         while time.monotonic() < deadline:
-            if not is_srcds_pid_running(proc.pid):
+            if isinstance(proc.poll(), int) or not is_srcds_pid_running(proc.pid):
                 clear_server_state(state_path)
                 diagnostics.append(
                     Diagnostic(
@@ -825,7 +869,15 @@ def stop_dedicated_server(
 
     if force and is_srcds_pid_running(state.pid):
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(state.pid), "/T", "/F"], check=False, capture_output=True)
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(state.pid), "/T", "/F"],
+                    check=False,
+                    capture_output=True,
+                    timeout=10,
+                )
+            except (subprocess.TimeoutExpired, OSError):
+                pass
         else:
             try:
                 os.kill(state.pid, 15)
@@ -888,11 +940,11 @@ def resolve_rcon_target(
     """Resolve RCON `(host, port, password)` from explicit args, env vars, or managed server state."""
     state = load_server_state(state_path)
     resolved_host = host or os.environ.get("TF2_FORGE_RCON_HOST") or (state.host if state else DEFAULT_RCON_HOST)
-    env_port = os.environ.get("TF2_FORGE_RCON_PORT")
+    env_port = (os.environ.get("TF2_FORGE_RCON_PORT") or "").strip()
     resolved_port = (
         port
         if port is not None
-        else (int(env_port) if env_port and env_port.isdigit() else (state.port if state else DEFAULT_RCON_PORT))
+        else (int(env_port) if env_port.isdigit() else (state.port if state else DEFAULT_RCON_PORT))
     )
     if password is not None:
         resolved_pw = password

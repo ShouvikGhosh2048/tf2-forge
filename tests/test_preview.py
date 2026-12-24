@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import struct
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 import zipfile
 from contextlib import redirect_stdout
@@ -15,8 +17,9 @@ from io import StringIO
 from pathlib import Path
 
 from tf2_forge.assets import AssetCatalog, AssetEntry, parse_vmt_text
-from tf2_forge.bsp import LUMP_ENTITIES, LUMP_TEXDATA_STRING_DATA, VBSP_MAGIC
+from tf2_forge.bsp import BSPFormatError, LUMP_ENTITIES, LUMP_TEXDATA_STRING_DATA, VBSP_MAGIC
 from tf2_forge.cli import build_parser, main as cli_main
+from tf2_forge.config import TF2Install
 from tf2_forge.maps.builder import MapBuilder
 from tf2_forge.preview.bsp_scene import (
     LUMP_EDGES,
@@ -29,8 +32,10 @@ from tf2_forge.preview.bsp_scene import (
     LUMP_TEXDATA_STRING_TABLE,
     LUMP_TEXINFO,
     LUMP_VERTEXES,
+    extract_bsp_preview_geometry,
 )
-from tf2_forge.preview.nav_mesh import parse_nav_mesh
+from tf2_forge.preview.mdl_mesh import _extract_vtx_triangles, _parse_mdl_header_and_meshes, _parse_vvd_vertices
+from tf2_forge.preview.nav_mesh import parse_nav_mesh, parse_nav_mesh_bytes
 from tf2_forge.preview.scene import brush_to_faces, build_preview_scene, parse_vmf_file
 from tf2_forge.preview.server import create_preview_server, export_standalone_html
 from tf2_forge.preview.vtf_decode import FMT_DXT1, FMT_RGBA8888, decode_vtf_to_png
@@ -398,6 +403,189 @@ class TestPreviewExtractorsAndServer(unittest.TestCase):
             self.assertEqual(scene.stats["textures_loaded"], 2)
             # func_brush quad should be translated up to Z=128
             self.assertAlmostEqual(scene.bounds_max[2], 128.0, places=1)
+
+    def test_truncated_bsp_and_nav_and_malformed_binary_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_bsp = Path(tmp) / "trunc.bsp"
+            bad_bsp.write_bytes(struct.pack("<4sI", VBSP_MAGIC, 20) + b"\x00" * 32)
+            with self.assertRaises(BSPFormatError):
+                extract_bsp_preview_geometry(bad_bsp)
+
+        # Truncated nav mesh trailing skip fields must raise ValueError
+        full_nav = _build_full_v16_nav([{"id": 1, "nw": (0.0, 0.0, 0.0), "se": (64.0, 64.0, 0.0)}])
+        with self.assertRaises(ValueError):
+            parse_nav_mesh_bytes(full_nav[:-6])
+
+        # Self-loop must not be misclassified as ONE_WAY_TRAP
+        self_loop_nav = _build_full_v16_nav(
+            [{"id": 7, "nw": (0.0, 0.0, 0.0), "se": (64.0, 64.0, 0.0), "conns": [[7], [], [], []]}]
+        )
+        nm = parse_nav_mesh_bytes(self_loop_nav)
+        self.assertIn("ISOLATED_QUAD", nm.areas[0].snag_reasons)
+        self.assertNotIn("ONE_WAY_TRAP", nm.areas[0].snag_reasons)
+
+        # VTF with corrupt header_size=0 must return None rather than decoding header bytes
+        bad_vtf = bytearray(128)
+        struct.pack_into("<4sIIIHHIIHH", bad_vtf, 0, b"VTF\x00", 7, 2, 0, 4, 4, 0, 1, 0, 0)
+        struct.pack_into("<iBiBB", bad_vtf, 52, FMT_RGBA8888, 1, -1, 0, 0)
+        self.assertIsNone(decode_vtf_to_png(bytes(bad_vtf)))
+
+        # Corrupt VVD / VTX / MDL negative offsets must not read backwards via negative unpack_from offsets
+        vvd_neg = bytearray(64 + 48)
+        struct.pack_into("<4siii8iiiii", vvd_neg, 0, b"IDSV", 4, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, -48, 0)
+        self.assertEqual(_parse_vvd_vertices(bytes(vvd_neg), 0), [])
+
+        vtx_neg = bytearray(48)
+        struct.pack_into("<iiHHi5i", vtx_neg, 0, 7, 0, 0, 0, 1, 0, 1, 0, 1, -8)
+        self.assertEqual(_extract_vtx_triangles(bytes(vtx_neg), [[(0, [(0, 0)])]], [""], [(0.0,) * 8], 0, 100)[3], [])
+
+        mdl_neg = bytearray(300)
+        mdl_neg[:4] = b"IDST"
+        struct.pack_into("<ii", mdl_neg, 232, 1, 240)
+        struct.pack_into("<iiii", mdl_neg, 240, 0, 1, 1, -500)
+        _mins, _maxs, bps = _parse_mdl_header_and_meshes(bytes(mdl_neg))
+        self.assertEqual(bps, [[]])
+
+    def test_vmf_parser_scientific_notation_and_malformed_connections(self) -> None:
+        vmf_text = (
+            'world\n{\n'
+            '  "classname" "worldspawn"\n'
+            '  solid\n  {\n    "id" "1"\n'
+            '    side\n    {\n'
+            '      "id" "1"\n'
+            '      "plane" "(0 0 1e+02) (0 64 100) (64 64 100)"\n'
+            '      "material" "DEV/DEV_MEASUREGENERIC01B"\n'
+            '      "uaxis" "[1 6.12323e-17 0 0] 0.25"\n'
+            '      "vaxis" "[0 -1 0 0] 0.25"\n'
+            '    }\n'
+            '    side\n    {\n'
+            '      "id" "2"\n'
+            '      "plane" "(0 64 0) (0 0 0) (64 0 0)"\n'
+            '      "material" "DEV/DEV_MEASUREGENERIC01B"\n'
+            '    }\n'
+            '    side\n    {\n'
+            '      "id" "3"\n'
+            '      "plane" "(0 0 0) (0 64 0) (0 64 100)"\n'
+            '      "material" "DEV/DEV_MEASUREGENERIC01B"\n'
+            '    }\n'
+            '    side\n    {\n'
+            '      "id" "4"\n'
+            '      "plane" "(64 64 0) (64 0 0) (64 0 100)"\n'
+            '      "material" "DEV/DEV_MEASUREGENERIC01B"\n'
+            '    }\n'
+            '    side\n    {\n'
+            '      "id" "5"\n'
+            '      "plane" "(0 64 0) (64 64 0) (64 64 100)"\n'
+            '      "material" "DEV/DEV_MEASUREGENERIC01B"\n'
+            '    }\n'
+            '    side\n    {\n'
+            '      "id" "6"\n'
+            '      "plane" "(64 0 0) (0 0 0) (0 0 100)"\n'
+            '      "material" "DEV/DEV_MEASUREGENERIC01B"\n'
+            '    }\n'
+            '  }\n'
+            '}\n'
+            'entity\n{\n'
+            '  "id" "bad"\n'
+            '  "classname" "logic_relay"\n'
+            '  "origin" "0 0 16"\n'
+            '  connections\n  {\n'
+            '    "OnTrigger" "target1,RunScriptCode,fn(1,2),not_a_float,bad_int"\n'
+            '  }\n'
+            '}\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sci.vmf"
+            p.write_text(vmf_text, encoding="utf-8")
+            vmf = parse_vmf_file(p)
+            self.assertEqual(len(vmf.world_brushes), 1)
+            self.assertEqual(len(vmf.world_brushes[0].sides), 6)
+            self.assertEqual(vmf.world_brushes[0].sides[0].p1, (0.0, 0.0, 100.0))
+            self.assertEqual(len(vmf.entities), 1)
+            self.assertNotIn("id", vmf.entities[0].properties)
+            self.assertEqual(vmf.entities[0].connections[0].delay, 0.0)
+            self.assertEqual(vmf.entities[0].connections[0].refire, -1)
+
+    def test_server_input_validation_path_traversal_and_reload_resilience(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            map_script = tmp_path / "live_test.py"
+            valid_script = (
+                "from tf2_forge.maps.builder import MapBuilder\n"
+                "def build():\n"
+                "    m = MapBuilder()\n"
+                "    m.add_skybox_shell((-256, -256, 0), (256, 256, 256))\n"
+                "    m.add_team_spawn('red', (0, 0, 16))\n"
+                "    return m.build()\n"
+            )
+            map_script.write_text(valid_script, encoding="utf-8")
+
+            # Fake TF2 install root with a secret file outside tf/maps/
+            tf2_root = tmp_path / "tf2"
+            (tf2_root / "tf" / "maps").mkdir(parents=True)
+            (tf2_root / "bin").mkdir(parents=True)
+            outside_file = tmp_path / "secret.bsp"
+            outside_file.write_bytes(b"not a bsp")
+            fake_install = TF2Install(root=tf2_root)
+
+            srv, state = create_preview_server(
+                map_script,
+                install=fake_install,
+                port=0,
+                include_prop_meshes=False,
+                notes_dir=tmp_path / "notes",
+            )
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+
+                # Non-dict JSON body, invalid pos, and NaN must return 400 Bad Request
+                for bad_body in (
+                    b"[]",
+                    json.dumps({"pos": [1, 2], "text": "short"}).encode("utf-8"),
+                    b'{"pos": [NaN, 0, 0], "text": "nan"}',
+                ):
+                    req = urllib.request.Request(
+                        f"{base}/api/notes",
+                        data=bad_body,
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(req, timeout=5)
+                    self.assertEqual(ctx.exception.code, 400)
+                    ctx.exception.close()
+
+                # Path traversal on /api/assets/from-map must return 404
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"{base}/api/assets/from-map?map=../../../secret.bsp", timeout=5)
+                self.assertEqual(ctx.exception.code, 404)
+                ctx.exception.close()
+
+                # Non-dict/non-list notes file must not crash load_notes
+                state.notes_path.parent.mkdir(parents=True, exist_ok=True)
+                state.notes_path.write_text('"corrupt"', encoding="utf-8")
+                self.assertEqual(state.load_notes(), [])
+
+                # Mid-edit syntax error during live poll must keep server alive and recover on fix
+                map_script.write_text("def build(:\n", encoding="utf-8")
+                os.utime(map_script, (map_script.stat().st_atime + 2, map_script.stat().st_mtime + 2))
+                poll_err = json.loads(urllib.request.urlopen(f"{base}/api/poll", timeout=5).read().decode("utf-8"))
+                self.assertFalse(poll_err["changed"])
+                self.assertEqual(poll_err["version"], 1)
+                self.assertIn("error", poll_err)
+
+                map_script.write_text(valid_script, encoding="utf-8")
+                os.utime(map_script, (map_script.stat().st_atime + 5, map_script.stat().st_mtime + 5))
+                poll_ok = json.loads(urllib.request.urlopen(f"{base}/api/poll", timeout=5).read().decode("utf-8"))
+                self.assertTrue(poll_ok["changed"])
+                self.assertEqual(poll_ok["version"], 2)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=2.0)
 
 
 if __name__ == "__main__":

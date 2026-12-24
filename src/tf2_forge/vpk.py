@@ -56,25 +56,7 @@ class VPKEntry:
 
     def read_bytes(self) -> bytes:
         """Read and return the full file contents directly from the VPK."""
-        chunks: list[bytes] = []
-
-        if self.preload_bytes > 0:
-            with self.vpk_path.open("rb") as f:
-                f.seek(self.preload_offset)
-                chunks.append(f.read(self.preload_bytes))
-
-        if self.entry_length > 0:
-            if self.archive_index == VPK_INLINE_ARCHIVE:
-                target = self.vpk_path
-                offset = self.data_offset + self.entry_offset
-            else:
-                target = self.archive_file_path()
-                offset = self.entry_offset
-            with target.open("rb") as f:
-                f.seek(offset)
-                chunks.append(f.read(self.entry_length))
-
-        return b"".join(chunks)
+        return self.read_head(self.size)
 
     def read_head(self, max_bytes: int) -> bytes:
         """Read up to `max_bytes` from the start of the file (fast header inspection)."""
@@ -175,7 +157,8 @@ class VPKArchive:
                 pos = end + 1
                 if not directory:
                     break
-                dir_prefix = "" if directory == " " else f"{directory.strip('/')}/"
+                clean_dir = "" if directory == " " else directory.replace("\\", "/").strip("/")
+                dir_prefix = f"{clean_dir}/" if clean_dir else ""
 
                 while pos < tree_len:
                     end = find_null(b"\x00", pos)
@@ -203,6 +186,9 @@ class VPKArchive:
                         raise VPKFormatError(
                             f"Bad VPK entry terminator 0x{terminator:04x} in {vpk_path}"
                         )
+
+                    if pos + preload_bytes > tree_len:
+                        raise VPKFormatError(f"Truncated VPK preload data in {vpk_path}")
 
                     preload_offset = header_size + pos
                     pos += preload_bytes

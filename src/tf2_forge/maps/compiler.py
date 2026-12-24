@@ -190,6 +190,8 @@ def safe_install_bsp(
     """Atomically install `src_bsp` to `dest_bsp` without truncating an existing locked file."""
     if not src_bsp.is_file():
         raise FileNotFoundError(f"Compiled BSP not found: {src_bsp}")
+    if src_bsp.resolve() == dest_bsp.resolve():
+        return dest_bsp
 
     dest_bsp.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dest_bsp.with_name(f"{dest_bsp.name}.forge_tmp")
@@ -201,21 +203,17 @@ def safe_install_bsp(
             shutil.copy2(src_bsp, tmp_path)
             os.replace(tmp_path, dest_bsp)
             return dest_bsp
-        except PermissionError as exc:
-            last_err = exc
+        except OSError as exc:
             if tmp_path.exists():
                 try:
                     tmp_path.unlink()
                 except OSError:
                     pass
-            if attempt + 1 < attempts:
-                time.sleep(retry_delay)
-        except OSError:
-            if tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
+            if isinstance(exc, PermissionError):
+                last_err = exc
+                if attempt + 1 < attempts:
+                    time.sleep(retry_delay)
+                continue
             raise
 
     assert last_err is not None
@@ -243,6 +241,13 @@ def compile_map(
     if not src.is_file():
         raise FileNotFoundError(f"Map source not found: {src}")
 
+    if profile not in ("draft", "fast", "final"):
+        raise ValueError(f"Unsupported compile profile {profile!r}; expected 'draft', 'fast', or 'final'.")
+
+    suffix = src.suffix.lower()
+    if suffix not in (".py", ".vmf"):
+        raise ValueError(f"Unsupported map source {src.name!r}; expected a .py script or .vmf file.")
+
     map_name = src.stem
     target_build_dir = (Path(build_root) / map_name).resolve()
     if target_build_dir == src or target_build_dir in src.parents:
@@ -261,7 +266,6 @@ def compile_map(
     )
 
     # 1. Produce / copy VMF + run always-on structural validation
-    suffix = src.suffix.lower()
     if suffix == ".py":
         vmf = load_map_script(src)
         struct_diags = validate_vmf_structure(vmf)
@@ -270,13 +274,11 @@ def compile_map(
             cat = catalog if catalog is not None else AssetCatalog.from_install(install)
             result.diagnostics.extend(validate_vmf_assets(vmf, cat))
         vmf_path.write_text(vmf.to_vmf_text(), encoding="utf-8")
-    elif suffix == ".vmf":
+    else:
         shutil.copy2(src, vmf_path)
         if check_assets:
             cat = catalog if catalog is not None else AssetCatalog.from_install(install)
             result.diagnostics.extend(validate_vmf_file_assets(vmf_path, cat))
-    else:
-        raise ValueError(f"Unsupported map source {src.name!r}; expected a .py script or .vmf file.")
 
     # Fail fast before spawning compilers if structural or asset errors exist
     if any(d.severity == "error" for d in result.diagnostics):

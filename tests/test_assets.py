@@ -10,9 +10,16 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 
-from tf2_forge.assets import AssetCatalog, inspect_asset, parse_mdl_header, parse_vmt_text, parse_vtf_header
+from tf2_forge.assets import (
+    AssetCatalog,
+    AssetEntry,
+    inspect_asset,
+    parse_mdl_header,
+    parse_vmt_text,
+    parse_vtf_header,
+)
 from tf2_forge.cli import main as cli_main
-from tf2_forge.config import TF2Install
+from tf2_forge.config import TF2Install, find_tf2_install
 from tf2_forge.vpk import VPK_INLINE_ARCHIVE
 from tests.test_vpk import _build_vpk_dir
 
@@ -178,9 +185,66 @@ class TestAssetCatalogAndInspectors(unittest.TestCase):
     def test_header_parsers_handle_bad_magic(self) -> None:
         self.assertIsNone(parse_mdl_header(b"BAD!" + b"\x00" * 200))
         self.assertIsNone(parse_vtf_header(b"BAD!" + b"\x00" * 100))
-        parsed = parse_vmt_text("// comment\nUnlitGeneric\n{\n $basetexture foo/bar\n}\n")
+        parsed = parse_vmt_text("\ufeff// comment\nUnlitGeneric\n{\n $basetexture foo/bar\n}\n")
         self.assertEqual(parsed["shader"], "UnlitGeneric")
         self.assertEqual(parsed["params"]["$basetexture"], "foo/bar")
+
+        # High-bit MDL flags must format as unsigned hex
+        high_flag_mdl = bytearray(_fake_mdl_bytes())
+        struct.pack_into("<i", high_flag_mdl, 152, -0x7FFFFFFF)
+        mdl = parse_mdl_header(bytes(high_flag_mdl))
+        assert mdl is not None
+        self.assertEqual(mdl["flags"], "0x80000001")
+
+    def test_edge_cases_config_catalog_and_cli_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # Invalid explicit --tf2-dir must raise instead of falling back to Steam/TF2_DIR
+            with self.assertRaises(FileNotFoundError):
+                find_tf2_install(root / "does_not_exist")
+
+            # Disk AssetEntry.read_head(<=0) returns empty bytes
+            disk_file = root / "sample.txt"
+            disk_file.write_bytes(b"hello world")
+            disk_entry = AssetEntry(
+                path="sample.txt",
+                extension="txt",
+                kind="data",
+                source="custom/test",
+                size=11,
+                disk_path=disk_file,
+            )
+            self.assertEqual(disk_entry.read_head(0), b"")
+            self.assertEqual(disk_entry.read_head(-5), b"")
+
+            # Tree merges case-variant directory names
+            cat = AssetCatalog(
+                {
+                    "materials/concrete/a.vmt": AssetEntry("materials/Concrete/a.vmt", "vmt", "material", "s1", 10),
+                    "materials/concrete/b.vmt": AssetEntry("materials/concrete/b.vmt", "vmt", "material", "s2", 20),
+                },
+                ["s1", "s2"],
+            )
+            nodes = cat.tree("materials")
+            self.assertEqual(len(nodes), 1)
+            self.assertEqual(nodes[0].file_count, 2)
+            self.assertEqual(nodes[0].total_bytes, 30)
+
+            # Extract refuses paths resolving to output_dir itself
+            dot_entry = AssetEntry(".", "", "other", "test", 5, disk_path=disk_file)
+            with self.assertRaises(ValueError):
+                cat.extract([dot_entry], root / "out")
+
+            # Negative --limit fails cleanly with JSON error
+            self._create_fake_install(root / "TF2")
+            buf = StringIO()
+            with redirect_stdout(buf):
+                rc = cli_main(["--tf2-dir", str(root / "TF2"), "assets", "search", "--limit", "-1", "--json"])
+            self.assertEqual(rc, 1)
+            err = json.loads(buf.getvalue())
+            self.assertFalse(err["ok"])
+            self.assertEqual(err["error"]["code"], "ValueError")
 
 
 if __name__ == "__main__":

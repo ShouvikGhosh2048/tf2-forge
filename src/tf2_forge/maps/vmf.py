@@ -39,10 +39,11 @@ def _length(v: Vec3) -> float:
 
 def _fmt_num(val: float) -> str:
     if abs(val) < 1e-9:
-        val = 0.0
+        return "0"
     if float(val).is_integer():
         return str(int(round(val)))
-    return f"{val:.4f}".rstrip("0").rstrip(".")
+    formatted = f"{val:.4f}".rstrip("0").rstrip(".")
+    return "0" if formatted == "-0" else formatted
 
 
 def _fmt_vec3(v: Vec3) -> str:
@@ -365,6 +366,8 @@ class VMFMap:
         lines.append("{")
         lines.append('\t"id" "1"')
         for k, v in self.world_properties.items():
+            if k == "id":
+                continue
             lines.append(f'\t"{_escape_kv(k)}" "{_escape_kv(str(v))}"')
         for brush in self.world_brushes:
             _emit_brush(lines, brush, indent="\t")
@@ -377,7 +380,7 @@ class VMFMap:
             lines.append(f'\t"id" "{ent.entity_id}"')
             lines.append(f'\t"classname" "{_escape_kv(ent.classname)}"')
             for k, v in ent.properties.items():
-                if k == "classname":
+                if k in ("classname", "id"):
                     continue
                 lines.append(f'\t"{_escape_kv(k)}" "{_escape_kv(str(v))}"')
             if ent.connections:

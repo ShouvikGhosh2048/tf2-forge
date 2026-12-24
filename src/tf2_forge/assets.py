@@ -106,6 +106,8 @@ class AssetEntry:
         if self.vpk_entry is not None:
             return self.vpk_entry.read_head(max_bytes)
         if self.disk_path is not None:
+            if max_bytes <= 0:
+                return b""
             with self.disk_path.open("rb") as f:
                 return f.read(max_bytes)
         raise FileNotFoundError(f"Asset has no readable backing source: {self.path}")
@@ -185,7 +187,7 @@ class AssetCatalog:
                     continue
                 mount = f"custom/{child.name}"
                 found = False
-                for file_path in child.rglob("*"):
+                for file_path in sorted(child.rglob("*")):
                     if not file_path.is_file():
                         continue
                     rel = file_path.relative_to(child).as_posix()
@@ -312,7 +314,7 @@ class AssetCatalog:
         norm_kind = kind.lower() if kind else None
         norm_ext = ext.lstrip(".").lower() if ext else None
 
-        dir_counts: dict[str, list[int]] = {}
+        dir_counts: dict[str, list[Any]] = {}
         files: list[TreeNodeSummary] = []
 
         for key, entry in self._entries.items():
@@ -326,12 +328,13 @@ class AssetCatalog:
             remainder = entry.path[len(prefix_slash) :] if prefix_slash else entry.path
             if "/" in remainder:
                 child_dir = remainder.split("/", 1)[0]
-                bucket = dir_counts.get(child_dir)
+                dir_key = child_dir.lower()
+                bucket = dir_counts.get(dir_key)
                 if bucket is None:
-                    dir_counts[child_dir] = [1, entry.size]
+                    dir_counts[dir_key] = [child_dir, 1, entry.size]
                 else:
-                    bucket[0] += 1
-                    bucket[1] += entry.size
+                    bucket[1] += 1
+                    bucket[2] += entry.size
             else:
                 files.append(
                     TreeNodeSummary(
@@ -343,8 +346,8 @@ class AssetCatalog:
                 )
 
         dirs = [
-            TreeNodeSummary(name=name, is_dir=True, file_count=stats[0], total_bytes=stats[1])
-            for name, stats in sorted(dir_counts.items(), key=lambda kv: kv[0].lower())
+            TreeNodeSummary(name=stats[0], is_dir=True, file_count=stats[1], total_bytes=stats[2])
+            for _, stats in sorted(dir_counts.items(), key=lambda kv: kv[0])
         ]
         files.sort(key=lambda f: f.name.lower())
         return dirs + files
@@ -381,7 +384,7 @@ class AssetCatalog:
         written: list[Path] = []
         for entry in entries:
             dest = (out_root / entry.path).resolve()
-            if out_root not in dest.parents and dest != out_root:
+            if out_root not in dest.parents:
                 raise ValueError(f"Refusing to extract outside output_dir: {entry.path}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(entry.read_bytes())
@@ -450,7 +453,7 @@ def parse_mdl_header(data: bytes) -> dict[str, Any] | None:
         "hull_size_hu": hull_size,
         "view_size_hu": view_size,
         "bones": num_bones,
-        "flags": f"0x{flags:08x}",
+        "flags": f"0x{flags & 0xFFFFFFFF:08x}",
     }
 
 
@@ -462,16 +465,16 @@ def parse_vtf_header(data: bytes) -> dict[str, Any] | None:
         magic,
         ver_major,
         ver_minor,
-        header_size,
+        _header_size,
         width,
         height,
         flags,
         frames,
-        first_frame,
+        _first_frame,
         refl_r,
         refl_g,
         refl_b,
-        bumpmap_scale,
+        _bumpmap_scale,
         fmt_id,
         mipmaps,
     ) = _VTF_HEADER_STRUCT.unpack_from(data, 0)
@@ -486,7 +489,7 @@ def parse_vtf_header(data: bytes) -> dict[str, Any] | None:
         "mipmaps": mipmaps,
         "frames": frames,
         "reflectivity": (round(refl_r, 3), round(refl_g, 3), round(refl_b, 3)),
-        "flags": f"0x{flags:08x}",
+        "flags": f"0x{flags & 0xFFFFFFFF:08x}",
     }
 
 
@@ -495,6 +498,7 @@ _VMT_TOKEN_RE = re.compile(r'//[^\r\n]*|"([^"]*)"|([{}])|([^\s{}"]+)')
 
 def parse_vmt_text(text: str) -> dict[str, Any]:
     """Extract shader name and common top-level parameters from a `.vmt` file."""
+    text = text.lstrip("\ufeff")
     tokens: list[tuple[str, bool]] = []
     for match in _VMT_TOKEN_RE.finditer(text):
         quoted, brace, bare = match.groups()

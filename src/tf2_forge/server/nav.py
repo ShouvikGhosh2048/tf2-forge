@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import struct
+import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -217,14 +218,20 @@ def _probe_hijack_ready(install: TF2Install, *, timeout: float = 3.0) -> bool:
         return False
     reader = _ConsoleLogReader(log_path)
     tok = f"FORGE_NAV_PING_{uuid.uuid4().hex[:8]}"
-    cfg = _send_hijack_cfg(install, [f"echo {tok}"])
+    cfg: Path | None = None
     try:
+        cfg = _send_hijack_cfg(install, [f"echo {tok}"])
         deadline = time.monotonic() + max(0.5, timeout)
         while time.monotonic() < deadline:
             for line in reader.read_new_lines():
                 if tok in line:
                     return True
             time.sleep(0.15)
+        for line in reader.read_new_lines():
+            if tok in line:
+                return True
+        return False
+    except (subprocess.TimeoutExpired, OSError):
         return False
     finally:
         _safe_unlink(cfg)
@@ -277,11 +284,17 @@ def _wait_for_valid_nav_file(
 
         time.sleep(poll_interval)
 
-    # Final attempt right at deadline in case the file just finished writing.
+    # Final attempt right at deadline in case the file or failure message just finished writing.
+    if reader is not None:
+        new_lines = reader.read_new_lines()
+        if new_lines:
+            err = _detect_console_phases(new_lines, phases)
+            if err is not None:
+                return None, err
     if nav_path.is_file():
         try:
             info = inspect_nav_file(nav_path)
-            if info.area_count > 0:
+            if info.area_count > 0 and (not require_analyzed or info.is_analyzed is not False):
                 return info, None
         except (OSError, ValueError):
             pass
@@ -362,7 +375,8 @@ def generate_nav_mesh(
                 res.bsp_size_matches = True
                 if copy_to is not None:
                     copy_to.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(nav_path, copy_to)
+                    if copy_to.resolve() != nav_path.resolve():
+                        shutil.copy2(nav_path, copy_to)
                     res.copied_to = copy_to
                 res.elapsed_seconds = time.monotonic() - t0
                 return res
@@ -459,7 +473,8 @@ def _finalize_verified_nav(
 
     if copy_to is not None:
         copy_to.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(nav_path, copy_to)
+        if copy_to.resolve() != nav_path.resolve():
+            shutil.copy2(nav_path, copy_to)
         res.copied_to = copy_to
 
     res.state = "done"

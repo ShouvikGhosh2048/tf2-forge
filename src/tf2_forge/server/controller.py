@@ -56,6 +56,13 @@ MOVE_COMMAND: dict[str, str | None] = {
 }
 
 _RELEASE_ALL_KEYS = ["-forward", "-back", "-moveleft", "-moveright", "-jump", "-duck"]
+_DISMISS_TEAM_CLASS_PANELS = [
+    "gameui_hide",
+    "hidepanel team",
+    "hidepanel class",
+    "hidepanel class_blue",
+    "hidepanel class_red",
+]
 
 
 @dataclass(slots=True)
@@ -215,18 +222,7 @@ def player_join(
                 time.sleep(0.25)
                 elapsed = time.monotonic() - t0
                 if not dismissed_late and elapsed >= 0.5:
-                    cfgs.append(
-                        _send_hijack_cfg(
-                            install,
-                            [
-                                "gameui_hide",
-                                "hidepanel team",
-                                "hidepanel class",
-                                "hidepanel class_blue",
-                                "hidepanel class_red",
-                            ],
-                        )
-                    )
+                    cfgs.append(_send_hijack_cfg(install, list(_DISMISS_TEAM_CLASS_PANELS)))
                     dismissed_late = True
                 pose = get_player_pose(install, timeout=1.2)
                 if TEAM_COMMAND[team_key] == "spectator":
@@ -243,23 +239,29 @@ def player_join(
                 if time.monotonic() >= deadline:
                     break
             if not dismissed_late:
-                cfgs.append(
-                    _send_hijack_cfg(
-                        install,
-                        [
-                            "gameui_hide",
-                            "hidepanel team",
-                            "hidepanel class",
-                            "hidepanel class_blue",
-                            "hidepanel class_red",
-                        ],
+                cfgs.append(_send_hijack_cfg(install, list(_DISMISS_TEAM_CLASS_PANELS)))
+            ok = pose is not None and (TEAM_COMMAND[team_key] == "spectator" or not _is_unassigned_pose(pose))
+            diags: list[Diagnostic] = []
+            if not ok:
+                diags.append(
+                    Diagnostic(
+                        code="POSE_UNAVAILABLE" if pose is None else "PLAYER_JOIN_FAILED",
+                        severity="error",
+                        stage="player",
+                        message=(
+                            "Could not read player position via `getpos` from console.log."
+                            if pose is None
+                            else f"Player remained unassigned at {pose.pos} after joining {team!r}."
+                        ),
+                        next_action="Ensure TF2 was launched with `-condebug` and is loaded into a map.",
                     )
                 )
             return PlayerActionResult(
-                ok=pose is not None and (TEAM_COMMAND[team_key] == "spectator" or not _is_unassigned_pose(pose)),
+                ok=ok,
                 action=f"join_{TEAM_COMMAND[team_key]}_{cls_key}",
                 start_pose=pose,
                 end_pose=pose,
+                diagnostics=diags,
             )
         finally:
             for c in cfgs:
@@ -282,11 +284,16 @@ def player_move(
         raise ValueError(f"Unsupported move action {action!r}; expected one of {tuple(MOVE_COMMAND)}.")
     if not math.isfinite(duration) or duration <= 0.0 or duration > 30.0:
         raise ValueError(f"duration must be between 0 and 30 seconds, got {duration!r}.")
+    if yaw is not None and not math.isfinite(yaw):
+        raise ValueError(f"yaw must be finite, got {yaw!r}.")
+    if pitch is not None and not math.isfinite(pitch):
+        raise ValueError(f"pitch must be finite, got {pitch!r}.")
 
     if not is_tf2_running():
         return PlayerActionResult(ok=False, action=act, diagnostics=[_not_running_diag()])
 
     cfgs: list[Path] = []
+    keys_held = False
     res = PlayerActionResult(ok=False, action=act)
     with tf2_hijack_lock():
         try:
@@ -304,9 +311,14 @@ def player_move(
             if duck:
                 cmds.append("+duck")
 
+            has_held_input = (move_cmd is not None) or jump or duck
+            if has_held_input:
+                keys_held = True
             cfgs.append(_send_hijack_cfg(install, cmds))
             time.sleep(duration)
-            cfgs.append(_send_hijack_cfg(install, list(_RELEASE_ALL_KEYS)))
+            if keys_held:
+                cfgs.append(_send_hijack_cfg(install, list(_RELEASE_ALL_KEYS)))
+                keys_held = False
             time.sleep(0.18)
 
             res.end_pose = get_player_pose(install)
@@ -335,7 +347,11 @@ def player_move(
                 res.ok = True
             return res
         finally:
-            cfgs.append(_send_hijack_cfg(install, list(_RELEASE_ALL_KEYS)))
+            if keys_held:
+                try:
+                    cfgs.append(_send_hijack_cfg(install, list(_RELEASE_ALL_KEYS)))
+                except Exception:
+                    pass
             for c in cfgs:
                 _safe_unlink(c)
 
@@ -362,6 +378,7 @@ def player_walk_to(
         )
 
     cfgs: list[Path] = []
+    keys_held = False
     res = PlayerWalkResult(ok=False, mode="walk", waypoints_total=len(waypoints))
     t0 = time.monotonic()
 
@@ -407,13 +424,28 @@ def player_walk_to(
                 ]
                 if auto_jump and stuck_streak >= 1:
                     step_cmds.append("+jump")
-                cfgs.append(_send_hijack_cfg(install, step_cmds))
+                keys_held = True
+                step_cfg = _send_hijack_cfg(install, step_cmds)
+                cfgs.append(step_cfg)
                 time.sleep(min(step_seconds, max(0.15, horiz_dist / 360.0)))
-                cfgs.append(_send_hijack_cfg(install, list(_RELEASE_ALL_KEYS)))
+                rel_cfg = _send_hijack_cfg(install, list(_RELEASE_ALL_KEYS))
+                cfgs.append(rel_cfg)
+                keys_held = False
                 time.sleep(0.08)
+                _safe_unlink(step_cfg)
+                _safe_unlink(rel_cfg)
 
                 next_pose = get_player_pose(install)
                 if next_pose is None:
+                    res.diagnostics.append(
+                        Diagnostic(
+                            code="POSE_UNAVAILABLE",
+                            severity="error",
+                            stage="player",
+                            message="Lost live player position telemetry (`getpos`) mid-walk.",
+                            next_action="Ensure TF2 remained loaded in-map with `-condebug` enabled.",
+                        )
+                    )
                     break
                 step_moved = math.hypot(next_pose.pos[0] - prev_pos[0], next_pose.pos[1] - prev_pos[1])
                 res.total_distance_hu += _dist3(prev_pos, next_pose.pos)
@@ -449,7 +481,11 @@ def player_walk_to(
             res.ok = (res.waypoints_reached == len(waypoints)) and not res.stuck
             return res
         finally:
-            cfgs.append(_send_hijack_cfg(install, list(_RELEASE_ALL_KEYS)))
+            if keys_held:
+                try:
+                    cfgs.append(_send_hijack_cfg(install, list(_RELEASE_ALL_KEYS)))
+                except Exception:
+                    pass
             for c in cfgs:
                 _safe_unlink(c)
 

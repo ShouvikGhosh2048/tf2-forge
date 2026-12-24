@@ -67,14 +67,18 @@ class TF2Install:
 
         if include_hl2 and self.hl2_dir.is_dir():
             for vpk in sorted(self.hl2_dir.glob("*_dir.vpk")):
-                archives.append((f"hl2/{vpk.name}", vpk))
+                if vpk.is_file():
+                    archives.append((f"hl2/{vpk.name}", vpk))
 
         if self.tf_dir.is_dir():
             for vpk in sorted(self.tf_dir.glob("*_dir.vpk")):
-                archives.append((f"tf/{vpk.name}", vpk))
+                if vpk.is_file():
+                    archives.append((f"tf/{vpk.name}", vpk))
 
         if include_custom and self.custom_dir.is_dir():
             for vpk in sorted(self.custom_dir.glob("*.vpk")):
+                if not vpk.is_file():
+                    continue
                 # Skip numbered chunks like foo_000.vpk; include standalone .vpk and *_dir.vpk
                 if re.search(r"_\d{3}\.vpk$", vpk.name, re.IGNORECASE):
                     continue
@@ -123,10 +127,15 @@ def find_tf2_install(explicit_dir: str | Path | None = None) -> TF2Install:
     2. `TF2_DIR` environment variable
     3. Steam library folders (`libraryfolders.vdf` + standard Steam roots)
     """
-    candidates: list[Path] = []
-
     if explicit_dir is not None:
-        candidates.append(Path(explicit_dir))
+        candidate = Path(explicit_dir)
+        if (candidate / "tf").is_dir():
+            return TF2Install(root=candidate.resolve())
+        raise FileNotFoundError(
+            f"Invalid TF2 directory (missing 'tf' subdirectory): {candidate}"
+        )
+
+    candidates: list[Path] = []
 
     env_dir = os.environ.get("TF2_DIR")
     if env_dir:

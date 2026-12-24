@@ -85,6 +85,12 @@ def format_bytes(num_bytes: int) -> str:
     return f"{num_bytes} B"
 
 
+def _normalize_limit(limit: int) -> int | None:
+    if limit < 0:
+        raise ValueError("--limit must be >= 0 (0 = unlimited).")
+    return None if limit == 0 else limit
+
+
 def _load_catalog(args: argparse.Namespace) -> tuple[TF2Install, AssetCatalog, float]:
     install = find_tf2_install(args.tf2_dir)
     t0 = time.perf_counter()
@@ -115,6 +121,10 @@ def cmd_env(args: argparse.Namespace) -> int:
     steamcmd_path = find_steamcmd()
     ds_dir = find_dedicated_server()
 
+    vpk_archives = [
+        {"mount": mount, "path": str(path), "size_bytes": path.stat().st_size}
+        for mount, path in vpks
+    ]
     payload = {
         "ok": True,
         "tf2_root": str(install.root),
@@ -122,10 +132,7 @@ def cmd_env(args: argparse.Namespace) -> int:
         "bin_dir": str(install.bin_dir),
         "steamcmd": str(steamcmd_path) if steamcmd_path else None,
         "dedicated_server": str(ds_dir) if ds_dir else None,
-        "vpk_archives": [
-            {"mount": mount, "path": str(path), "size_bytes": path.stat().st_size}
-            for mount, path in vpks
-        ],
+        "vpk_archives": vpk_archives,
         "tools": tools,
     }
 
@@ -137,9 +144,9 @@ def cmd_env(args: argparse.Namespace) -> int:
     print(f"Bin Dir  : {install.bin_dir}")
     print(f"SteamCMD : {steamcmd_path or 'NOT INSTALLED'}")
     print(f"Dedicated: {ds_dir or 'NOT INSTALLED'}")
-    print(f"\nVPK Archives ({len(vpks)}):")
-    for mount, path in vpks:
-        print(f"  - {mount:<34} {format_bytes(path.stat().st_size):>10}")
+    print(f"\nVPK Archives ({len(vpk_archives)}):")
+    for item in vpk_archives:
+        print(f"  - {item['mount']:<34} {format_bytes(item['size_bytes']):>10}")
     print("\nCompiler & Asset Tools:")
     for name, resolved in tools.items():
         status = "OK" if resolved else "MISSING"
@@ -180,8 +187,8 @@ def cmd_assets_stats(args: argparse.Namespace) -> int:
 
 
 def cmd_assets_search(args: argparse.Namespace) -> int:
+    limit = _normalize_limit(args.limit)
     _, catalog, elapsed = _load_catalog(args)
-    limit = None if args.limit == 0 else args.limit
     results, total = catalog.search(
         args.query,
         kind=args.kind,
@@ -228,10 +235,11 @@ def cmd_assets_search(args: argparse.Namespace) -> int:
 
 
 def cmd_assets_tree(args: argparse.Namespace) -> int:
+    limit = _normalize_limit(args.limit)
     _, catalog, elapsed = _load_catalog(args)
     nodes = catalog.tree(args.prefix, kind=args.kind, ext=args.ext)
     total = len(nodes)
-    shown_nodes = nodes if args.limit == 0 else nodes[: args.limit]
+    shown_nodes = nodes if limit is None else nodes[:limit]
 
     if args.json:
         payload = {
@@ -369,6 +377,7 @@ def cmd_assets_check(args: argparse.Namespace) -> int:
 
 
 def cmd_assets_extract(args: argparse.Namespace) -> int:
+    limit = _normalize_limit(args.limit)
     _, catalog, _ = _load_catalog(args)
     out_dir = Path(args.output)
 
@@ -377,7 +386,6 @@ def cmd_assets_extract(args: argparse.Namespace) -> int:
         targets = [exact]
         total = 1
     else:
-        limit = None if args.limit == 0 else args.limit
         targets, total = catalog.search(args.target, kind=args.kind, limit=limit)
 
     if not targets:
@@ -403,6 +411,7 @@ def cmd_assets_extract(args: argparse.Namespace) -> int:
 
 
 def cmd_assets_from_map(args: argparse.Namespace) -> int:
+    limit = _normalize_limit(args.limit)
     install, catalog, elapsed = _load_catalog(args)
     raw_target = args.map
     candidate = Path(raw_target)
@@ -419,7 +428,6 @@ def cmd_assets_from_map(args: argparse.Namespace) -> int:
         include_tools=args.include_tools,
         include_packed=args.include_packed,
     )
-    limit = None if args.limit == 0 else args.limit
 
     if args.json:
         payload = palette.to_dict(limit=limit)
@@ -559,7 +567,7 @@ def cmd_maps_build(args: argparse.Namespace) -> int:
     for st in res.stages:
         st_label = "OK" if st.ok else ("TIMEOUT" if st.timed_out else f"FAIL({st.returncode})")
         print(f"  stage {st.name:<5}: {st_label:<10} ({st.elapsed_seconds:.2f}s)  log={st.log_path}")
-    if res.bsp_path:
+    if res.bsp_path and res.bsp_path.is_file():
         print(f"  bsp        : {res.bsp_path} ({format_bytes(res.bsp_path.stat().st_size)})")
     if res.installed_bsp_path:
         print(f"  installed  : {res.installed_bsp_path}")
@@ -573,7 +581,7 @@ def cmd_maps_build(args: argparse.Namespace) -> int:
 def cmd_maps_nav(args: argparse.Namespace) -> int:
     install = find_tf2_install(args.tf2_dir)
     target_path = Path(args.target)
-    is_source_file = target_path.suffix.lower() in {".py", ".vmf"} and target_path.is_file()
+    is_source_file = target_path.suffix.lower() in {".py", ".vmf"}
 
     if is_source_file and not args.inspect_only:
         catalog = None
@@ -712,12 +720,15 @@ def _resolve_optional_build_target(
 ) -> tuple[str, Path | None, TF2Install | None, int | None]:
     """Build `.py`/`.vmf` map targets when passed to `server start`/`server sync`."""
     target_path = Path(target)
-    is_source_file = target_path.suffix.lower() in {".py", ".vmf"} and target_path.is_file()
+    is_source_file = target_path.suffix.lower() in {".py", ".vmf"}
     install: TF2Install | None = None
-    try:
+    if args.tf2_dir is not None:
         install = find_tf2_install(args.tf2_dir)
-    except FileNotFoundError:
-        install = None
+    else:
+        try:
+            install = find_tf2_install(None)
+        except FileNotFoundError:
+            install = None
 
     if is_source_file:
         if install is None:
@@ -940,7 +951,8 @@ def cmd_play(args: argparse.Namespace) -> int:
     install = find_tf2_install(args.tf2_dir)
     target = args.target
     target_path = Path(target)
-    is_source_file = target_path.suffix.lower() in {".py", ".vmf"} or target_path.is_file()
+    suffix = target_path.suffix.lower()
+    is_source_file = suffix in {".py", ".vmf"}
 
     compile_res = None
     compiled_bsp: Path | None = None
@@ -972,6 +984,8 @@ def cmd_play(args: argparse.Namespace) -> int:
         compiled_bsp = compile_res.bsp_path
     else:
         map_name = target_path.stem
+        if suffix == ".bsp" and target_path.is_file():
+            compiled_bsp = target_path
 
     launch_res = launch_or_reload_map(
         install,
@@ -1199,7 +1213,7 @@ def cmd_capture_payload_run(args: argparse.Namespace) -> int:
     install = find_tf2_install(args.tf2_dir)
     target = args.target
     target_path = Path(target)
-    if target_path.suffix.lower() in {".py", ".vmf"} and target_path.is_file():
+    if target_path.suffix.lower() in {".py", ".vmf"}:
         compile_res = compile_map(target_path, install, profile="fast", install_to_tf=True)
         if not compile_res.ok:
             if args.json:
@@ -1222,6 +1236,8 @@ def cmd_capture_payload_run(args: argparse.Namespace) -> int:
 
     if args.camera == "surround":
         views = [v.strip().lower() for v in args.views.split(",") if v.strip()]
+        if not views:
+            raise ValueError("--views must specify at least one directional view (e.g. forward,right,back,left).")
         runs = capture_payload_surround(
             install,
             map_name,
@@ -1255,6 +1271,8 @@ def cmd_capture_payload_run(args: argparse.Namespace) -> int:
                 f"[{status}] {r.map_name} ({r.camera_mode}): {r.progress_percent:.1f}% "
                 f"({len(r.checkpoints_reached)}/{r.checkpoints_total} CPs, goal={r.reached_goal}) -> {r.video_path}"
             )
+            if r.diagnostics:
+                _print_diagnostics(r.diagnostics)
         return 0 if ok else 1
 
     res = capture_payload_run(
@@ -1389,16 +1407,19 @@ def cmd_player_test_spawn(args: argparse.Namespace) -> int:
 def cmd_preview(args: argparse.Namespace) -> int:
     install: TF2Install | None = None
     catalog: AssetCatalog | None = None
-    try:
+    if args.tf2_dir is not None:
         install = find_tf2_install(args.tf2_dir)
-        if not args.no_assets:
-            catalog = AssetCatalog.from_install(
-                install,
-                include_hl2=not args.no_hl2,
-                include_custom=not args.no_custom,
-            )
-    except FileNotFoundError:
-        install = None
+    else:
+        try:
+            install = find_tf2_install(None)
+        except FileNotFoundError:
+            install = None
+    if install is not None and not args.no_assets:
+        catalog = AssetCatalog.from_install(
+            install,
+            include_hl2=not args.no_hl2,
+            include_custom=not args.no_custom,
+        )
 
     if args.export or args.json:
         scene = build_preview_scene(

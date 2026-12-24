@@ -141,6 +141,42 @@ class TestVPKArchive(unittest.TestCase):
             with self.assertRaises(VPKFormatError):
                 VPKArchive(bad)
 
+    def test_truncated_preload_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Directory entry claiming preload_bytes=100 when tree ends immediately after entry struct
+            tree = bytearray()
+            tree.extend(b"txt\x00dir\x00file\x00")
+            tree.extend(struct.pack("<IHHIIH", 0, 100, VPK_INLINE_ARCHIVE, 0, 0, VPK_ENTRY_TERMINATOR))
+            header = struct.pack("<III", VPK_SIGNATURE, 1, len(tree))
+            bad = Path(tmp) / "trunc_preload.vpk"
+            bad.write_bytes(header + tree)
+            with self.assertRaises(VPKFormatError):
+                VPKArchive(bad)
+
+    def test_backslash_and_slash_only_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dir_bytes, _ = _build_vpk_dir(
+                [
+                    ("txt", "materials\\concrete", "a", b"", b"win", VPK_INLINE_ARCHIVE, 1),
+                    ("txt", "/", "rootfile", b"", b"slash", VPK_INLINE_ARCHIVE, 2),
+                ],
+                version=1,
+            )
+            vpk_path = Path(tmp) / "norm.vpk"
+            vpk_path.write_bytes(dir_bytes)
+            archive = VPKArchive(vpk_path)
+
+            a = archive.get("materials/concrete/a.txt")
+            self.assertIsNotNone(a)
+            assert a is not None
+            self.assertEqual(a.read_bytes(), b"win")
+
+            rf = archive.get("rootfile.txt")
+            self.assertIsNotNone(rf)
+            assert rf is not None
+            self.assertEqual(rf.path, "rootfile.txt")
+            self.assertEqual(rf.read_bytes(), b"slash")
+
 
 if __name__ == "__main__":
     unittest.main()

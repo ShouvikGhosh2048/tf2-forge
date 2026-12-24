@@ -90,7 +90,6 @@ def _decode_dxt_blocks(data: bytes, offset: int, w: int, h: int, fmt: int) -> by
     bh = max(1, (h + 3) // 4)
     is_dxt1 = fmt in (FMT_DXT1, FMT_DXT1_ONEBITALPHA)
     is_dxt3 = fmt == FMT_DXT3
-    is_dxt5 = fmt == FMT_DXT5
     pos = offset
     data_len = len(data)
 
@@ -291,7 +290,7 @@ def decode_vtf_to_png(vtf_bytes: bytes, *, max_dim: int = 128) -> tuple[int, int
     # 4: ver_major(I), 8: ver_minor(I), 12: headerSize(I), 16: width(H), 18: height(H),
     # 20: flags(I), 24: frames(H), 26: firstFrame(H)
     ver_major, ver_minor, header_size, width, height, flags, frames = struct.unpack_from("<IIIHHIH", vtf_bytes, 4)
-    fmt, mipmap_count, low_res_fmt, low_w, low_h = struct.unpack_from("<IBIBB", vtf_bytes, 52)
+    fmt, mipmap_count, low_res_fmt, low_w, low_h = struct.unpack_from("<iBiBB", vtf_bytes, 52)
     if width <= 0 or height <= 0 or mipmap_count <= 0:
         return None
     frames = max(1, frames)
@@ -314,7 +313,7 @@ def decode_vtf_to_png(vtf_bytes: bytes, *, max_dim: int = 128) -> tuple[int, int
         low_size = _slice_byte_size(low_res_fmt, low_w, low_h) if (low_w > 0 and low_h > 0) else 0
         data_offset = header_size + (low_size or 0)
 
-    if data_offset >= len(vtf_bytes):
+    if data_offset < 63 or data_offset >= len(vtf_bytes):
         return None
 
     # Walk mipmaps from smallest (mipmap_count - 1) to largest (0)
@@ -323,13 +322,14 @@ def decode_vtf_to_png(vtf_bytes: bytes, *, max_dim: int = 128) -> tuple[int, int
     for m in range(mipmap_count - 1, -1, -1):
         mw = max(1, width >> m)
         mh = max(1, height >> m)
+        md = max(1, depth >> m)
         slice_sz = _slice_byte_size(fmt, mw, mh)
         if slice_sz is None:
             return None
         if cur + slice_sz > len(vtf_bytes):
             break
         mips.append((mw, mh, cur))
-        cur += slice_sz * frames * faces * depth
+        cur += slice_sz * frames * faces * md
 
     if not mips:
         return None
@@ -377,12 +377,6 @@ def _resolve_vmt_info(catalog: AssetCatalog, material_name: str, *, _depth: int 
         if sub is not None:
             return sub[0], (alpha_flag or sub[1])
     return None
-
-
-def resolve_vmt_basetexture(catalog: AssetCatalog, material_name: str, *, _depth: int = 0) -> str | None:
-    """Resolve a Hammer material path (following `patch`/`include` once) to its `$basetexture`."""
-    info = _resolve_vmt_info(catalog, material_name, _depth=_depth)
-    return info[0] if info is not None else None
 
 
 def decode_material_texture(

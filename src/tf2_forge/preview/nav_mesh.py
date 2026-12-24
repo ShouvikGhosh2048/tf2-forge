@@ -7,7 +7,6 @@ bot-navigation diagnostics (sliver areas, dead-ends, one-way drop traps, disconn
 
 from __future__ import annotations
 
-import math
 import struct
 from collections import deque
 from dataclasses import dataclass, field
@@ -187,6 +186,12 @@ def parse_nav_mesh_bytes(raw: bytes, *, path: str | Path = "<memory>.nav") -> Na
         pos += n
         return out
 
+    def _skip(n: int) -> None:
+        nonlocal pos
+        if pos + n > size:
+            raise ValueError(f"Unexpected EOF in {p} at offset {pos} (need {n} bytes, total {size}).")
+        pos += n
+
     (magic,) = _read("<I")
     if magic != NAV_MAGIC:
         raise ValueError(f"Invalid .nav magic in {p}: expected 0x{NAV_MAGIC:08X}, got 0x{magic:08X}.")
@@ -252,15 +257,13 @@ def parse_nav_mesh_bytes(raw: bytes, *, path: str | Path = "<memory>.nav") -> Na
         (hiding_count,) = _read("<B")
         if hiding_count:
             # Each spot: uint32 id + 3*float pos + uint8 flags = 17 bytes
-            spot_bytes = hiding_count * 17
-            if pos + spot_bytes > size:
-                raise ValueError(f"Truncated hiding spots in {p} at offset {pos}.")
-            pos += spot_bytes
+            _skip(hiding_count * 17)
 
         # Pre-v15 approach areas
         if version < 15:
             (approach_count,) = _read("<B")
-            pos += approach_count * 14
+            if approach_count:
+                _skip(approach_count * 14)
 
         # Encounter paths
         (encounter_count,) = _read("<I")
@@ -268,7 +271,7 @@ def parse_nav_mesh_bytes(raw: bytes, *, path: str | Path = "<memory>.nav") -> Na
             _read("<IBIB")
             (spot_cnt,) = _read("<B")
             if spot_cnt:
-                pos += spot_cnt * 5
+                _skip(spot_cnt * 5)
 
         (place_id,) = _read("<H")
         place = places[place_id - 1] if 0 < place_id <= len(places) else None
@@ -278,22 +281,22 @@ def parse_nav_mesh_bytes(raw: bytes, *, path: str | Path = "<memory>.nav") -> Na
             for _ in range(2):
                 (ladder_cnt,) = _read("<I")
                 if ladder_cnt:
-                    pos += ladder_cnt * 4
+                    _skip(ladder_cnt * 4)
 
         # Earliest occupy time (2 teams)
         if version >= 8:
-            pos += 8
+            _skip(8)
 
         # Light intensity (4 corners)
         if version >= 11:
-            pos += 16
+            _skip(16)
 
         # Visible areas (v16+)
         if version >= 16:
             (vis_cnt,) = _read("<I")
             if vis_cnt:
-                pos += vis_cnt * 5
-            pos += 4  # inherit_visibility_from_area_id
+                _skip(vis_cnt * 5)
+            _skip(4)  # inherit_visibility_from_area_id
 
         # TF2 CTFNavArea custom data (sub_version == 2)
         tf_flags = 0
@@ -341,7 +344,7 @@ def parse_nav_mesh_bytes(raw: bytes, *, path: str | Path = "<memory>.nav") -> Na
     incoming_map: dict[int, set[int]] = {a.area_id: set() for a in areas}
     for a in areas:
         for dst in a.connections:
-            if dst in incoming_map:
+            if dst in incoming_map and dst != a.area_id:
                 incoming_map[dst].add(a.area_id)
 
     links: list[NavLink] = []

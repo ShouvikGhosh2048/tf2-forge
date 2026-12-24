@@ -221,6 +221,8 @@ def orbit_waypoints(
         raise ValueError(f"radius must be a positive finite number, got {radius!r}.")
     if not math.isfinite(height):
         raise ValueError(f"height must be finite, got {height!r}.")
+    if not math.isfinite(start_deg) or not math.isfinite(sweep_deg):
+        raise ValueError(f"start_deg and sweep_deg must be finite, got {start_deg!r}, {sweep_deg!r}.")
     cx, cy, cz = _validate_finite_vec3(center, "orbit_center")
     poses: list[CameraPose] = []
     # Avoid repeating start frame on a full 360 loop
@@ -249,38 +251,18 @@ def path_flythrough_waypoints(
         raise ValueError(f"frames must be between 2 and {MAX_VIDEO_FRAMES}, got {frames}.")
 
     clean = [_validate_finite_vec3(p, f"path_points[{i}]") for i, p in enumerate(path_points)]
-    # Cumulative arc lengths along the polyline
-    cum: list[float] = [0.0]
-    for i in range(1, len(clean)):
-        dx = clean[i][0] - clean[i - 1][0]
-        dy = clean[i][1] - clean[i - 1][1]
-        dz = clean[i][2] - clean[i - 1][2]
-        cum.append(cum[-1] + math.sqrt(dx * dx + dy * dy + dz * dz))
+    cum = _polyline_cum_lengths(clean)
     total_len = cum[-1]
     if total_len < 1e-3:
         raise ValueError("path_points total length must be > 0.")
-
-    def _sample(dist: float) -> Vec3:
-        d = max(0.0, min(total_len, dist))
-        for i in range(1, len(cum)):
-            if d <= cum[i] or i == len(cum) - 1:
-                seg_len = cum[i] - cum[i - 1]
-                t = 0.0 if seg_len < 1e-6 else (d - cum[i - 1]) / seg_len
-                a, b = clean[i - 1], clean[i]
-                return (
-                    a[0] + (b[0] - a[0]) * t,
-                    a[1] + (b[1] - a[1]) * t,
-                    a[2] + (b[2] - a[2]) * t,
-                )
-        return clean[-1]
 
     poses: list[CameraPose] = []
     # End camera slightly before the final point so it still looks cleanly onto the finale
     usable_len = max(total_len * 0.94, total_len - 180.0)
     for i in range(frames):
         d = usable_len * (i / (frames - 1))
-        base = _sample(d)
-        ahead = _sample(min(total_len, d + look_ahead))
+        base = _sample_polyline(clean, cum, d)
+        ahead = _sample_polyline(clean, cum, min(total_len, d + look_ahead))
         cam_pos = (base[0], base[1], base[2] + offset_z)
         target = (ahead[0], ahead[1], ahead[2] + look_offset_z)
         if math.hypot(target[0] - cam_pos[0], target[1] - cam_pos[1]) < 1.0 and abs(target[2] - cam_pos[2]) < 1.0:
@@ -381,13 +363,17 @@ def _send_hijack_cfg(install: TF2Install, commands: list[str]) -> Path:
     token = uuid.uuid4().hex[:10]
     cfg_name = f"tf2_forge_cap_{token}.cfg"
     cfg_path = cfg_dir / cfg_name
-    cfg_path.write_text("\n".join(commands) + "\n", encoding="ascii")
-    subprocess.run(
-        [str(exe), "-game", "tf", "-hijack", "+exec", cfg_name],
-        check=False,
-        capture_output=True,
-        timeout=20,
-    )
+    cfg_path.write_text("\n".join(commands) + "\n", encoding="utf-8")
+    try:
+        subprocess.run(
+            [str(exe), "-game", "tf", "-hijack", "+exec", cfg_name],
+            check=False,
+            capture_output=True,
+            timeout=20,
+        )
+    except Exception:
+        _safe_unlink(cfg_path)
+        raise
     return cfg_path
 
 
@@ -404,7 +390,10 @@ class _ConsoleLogReader:
 
     def __init__(self, log_path: Path) -> None:
         self.log_path = log_path
-        self.offset = log_path.stat().st_size if log_path.is_file() else 0
+        try:
+            self.offset = log_path.stat().st_size if log_path.is_file() else 0
+        except OSError:
+            self.offset = 0
         self._buf = ""
 
     def read_new_lines(self) -> list[str]:
@@ -441,7 +430,8 @@ class _ConsoleLogReader:
                 return region
             time.sleep(0.06)
 
-        # Final check including any trailing buffered line without newline
+        # Final read + check including any trailing buffered line without newline
+        lines.extend(self.read_new_lines())
         final_lines = lines + ([self._buf.rstrip("\r")] if self._buf else [])
         return extract_marker_region(final_lines, begin_marker, end_marker)
 
@@ -487,22 +477,28 @@ def _query_cvar(install: TF2Install, cvar_name: str, *, timeout: float = 3.0) ->
     tok = uuid.uuid4().hex[:8]
     begin_m = f"FORGE_CVAR_BEGIN_{tok}"
     end_m = f"FORGE_CVAR_END_{tok}"
-    cfg = _send_hijack_cfg(install, [f"echo {begin_m}", cvar_name, f"echo {end_m}"])
+    cfg: Path | None = None
     try:
+        cfg = _send_hijack_cfg(install, [f"echo {begin_m}", cvar_name, f"echo {end_m}"])
         region = reader.poll_region(begin_m, end_m, timeout=timeout)
         return parse_cvar_value(region, cvar_name) if region is not None else None
+    except (subprocess.TimeoutExpired, OSError):
+        return None
     finally:
         _safe_unlink(cfg)
 
 
 def _restore_cvar(install: TF2Install, cvar_name: str, original_value: str) -> str:
     """Restore a cvar to its saved original value and verify via console query."""
-    cfg = _send_hijack_cfg(install, [f"{cvar_name} {original_value}"])
+    cfg: Path | None = None
     try:
+        cfg = _send_hijack_cfg(install, [f"{cvar_name} {original_value}"])
         time.sleep(0.2)
         current = _query_cvar(install, cvar_name, timeout=2.5)
         if current == original_value:
             return "restored"
+        return "failed"
+    except (subprocess.TimeoutExpired, OSError):
         return "failed"
     finally:
         _safe_unlink(cfg)
@@ -840,14 +836,15 @@ def capture_flythrough_video(
     token = uuid.uuid4().hex[:10]
     dest = _resolve_output_path(out_path, f"flythrough_{token}.mp4")
     scratch_dir = (Path("build") / "captures" / f"_video_{token}").resolve()
-    scratch_dir.mkdir(parents=True, exist_ok=True)
     saved_hud: str | None = None
     hud_changed = False
     cfgs: list[Path] = []
+    tmp_mp4: Path | None = None
     encode_succeeded = False
 
     with tf2_hijack_lock():
         try:
+            scratch_dir.mkdir(parents=True, exist_ok=True)
             if no_hud:
                 saved_hud = _query_cvar(install, "cl_drawhud", timeout=3.0)
                 if saved_hud is None:
@@ -887,14 +884,20 @@ def capture_flythrough_video(
                 cfgs.append(cap_cfg)
 
                 if not _wait_for_complete_jpeg(shot_src, timeout=timeout_per_frame):
-                    result.retained_frames_dir = scratch_dir
+                    _safe_unlink(shot_src)
+                    if idx > 0:
+                        result.retained_frames_dir = scratch_dir
                     result.diagnostics.append(
                         Diagnostic(
                             code="CAPTURE_TIMEOUT",
                             severity="error",
                             stage="capture",
                             message=f"Timed out capturing frame {idx + 1}/{len(waypoints)} ({shot_src}).",
-                            next_action=f"Partial frames retained at {scratch_dir}.",
+                            next_action=(
+                                f"Partial frames retained at {scratch_dir}."
+                                if idx > 0
+                                else "Ensure TF2 is loaded into a map and retry."
+                            ),
                         )
                     )
                     return result
@@ -953,6 +956,8 @@ def capture_flythrough_video(
             result.ok = True
             return result
         finally:
+            if not encode_succeeded:
+                _safe_unlink(tmp_mp4)
             if hud_changed and saved_hud is not None:
                 result.restoration_status = _restore_cvar(install, "cl_drawhud", saved_hud)
                 if result.restoration_status != "restored":
@@ -966,7 +971,7 @@ def capture_flythrough_video(
                     )
             for c in cfgs:
                 _safe_unlink(c)
-            if encode_succeeded and scratch_dir.exists():
+            if scratch_dir.exists() and (encode_succeeded or not any(scratch_dir.iterdir())):
                 shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
@@ -1123,6 +1128,7 @@ def capture_realtime_video(
     focus_sleep_changed = False
     cart_started = False
     cfgs: list[Path] = []
+    tmp_mp4: Path | None = None
 
     with tf2_hijack_lock():
         try:
@@ -1226,16 +1232,21 @@ def capture_realtime_video(
             result.ok = True
             return result
         finally:
+            if not result.ok:
+                _safe_unlink(tmp_mp4)
             if cart_started:
-                cfgs.append(
-                    _send_hijack_cfg(
-                        install,
-                        [
-                            "ent_fire pl_train_case InValue 0",
-                            "ent_fire pl_watcher SetNumTrainCappers 0",
-                        ],
+                try:
+                    cfgs.append(
+                        _send_hijack_cfg(
+                            install,
+                            [
+                                "ent_fire pl_train_case InValue 0",
+                                "ent_fire pl_watcher SetNumTrainCappers 0",
+                            ],
+                        )
                     )
-                )
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
             if focus_sleep_changed and saved_focus_sleep is not None:
                 _restore_cvar(install, "engine_no_focus_sleep", saved_focus_sleep)
             if hud_changed and saved_hud is not None:
@@ -1338,7 +1349,6 @@ def capture_startmovie_video(
     prefix = f"tf2_forge_sm_{token}_"
     dest = _resolve_output_path(out_path, f"startmovie_{token}.mp4")
     scratch_dir = (Path("build") / "captures" / f"_sm_{token}").resolve()
-    scratch_dir.mkdir(parents=True, exist_ok=True)
     saved_hud: str | None = None
     saved_framerate: str = "0"
     hud_changed = False
@@ -1346,6 +1356,7 @@ def capture_startmovie_video(
     recording_stopped = False
     cart_started = False
     encode_succeeded = False
+    tmp_mp4: Path | None = None
     cfgs: list[Path] = []
     effective_timeout = wall_timeout if wall_timeout is not None else max(30.0, target_frames * 0.25)
 
@@ -1366,6 +1377,7 @@ def capture_startmovie_video(
 
     with tf2_hijack_lock():
         try:
+            scratch_dir.mkdir(parents=True, exist_ok=True)
             queried_fr = _query_cvar(install, "host_framerate", timeout=2.5)
             if queried_fr is not None:
                 saved_framerate = queried_fr
@@ -1453,7 +1465,8 @@ def capture_startmovie_video(
                 _safe_unlink(extra)
 
             if valid_count < 2:
-                result.retained_frames_dir = scratch_dir
+                if valid_count > 0:
+                    result.retained_frames_dir = scratch_dir
                 result.diagnostics.append(
                     Diagnostic(
                         code="STARTMOVIE_INCOMPLETE_FRAMES",
@@ -1519,8 +1532,13 @@ def capture_startmovie_video(
             result.ok = True
             return result
         finally:
+            if not encode_succeeded:
+                _safe_unlink(tmp_mp4)
             if recording_started and not recording_stopped:
-                _stop_movie_and_cart()
+                try:
+                    _stop_movie_and_cart()
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
             if hud_changed and saved_hud is not None:
                 result.restoration_status = _restore_cvar(install, "cl_drawhud", saved_hud)
                 if result.restoration_status != "restored":
@@ -1536,7 +1554,7 @@ def capture_startmovie_video(
                 _safe_unlink(leftover)
             for c in cfgs:
                 _safe_unlink(c)
-            if encode_succeeded and scratch_dir.exists():
+            if scratch_dir.exists() and (encode_succeeded or not any(scratch_dir.iterdir())):
                 shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
@@ -1771,22 +1789,34 @@ def _query_payload_goal_captured(
 
 
 def _stop_ffmpeg_gracefully(proc: subprocess.Popen[bytes], *, timeout: float = 10.0) -> None:
-    if proc.poll() is not None:
-        return
     try:
-        if proc.stdin is not None:
-            proc.stdin.write(b"q\n")
-            proc.stdin.flush()
-    except OSError:
-        pass
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.terminate()
+        if proc.poll() is not None:
+            return
         try:
-            proc.wait(timeout=5.0)
+            if proc.stdin is not None:
+                proc.stdin.write(b"q\n")
+                proc.stdin.flush()
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
+    finally:
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
 
 
 DIRECTIONAL_YAW_OFFSETS: dict[str, float] = {
@@ -1880,6 +1910,8 @@ def capture_payload_run(
         raise ValueError(f"fps must be between 1 and 60, got {fps}.")
     if not math.isfinite(max_duration) or max_duration < 5.0 or max_duration > 360.0:
         raise ValueError(f"max_duration must be between 5 and 360 seconds, got {max_duration!r}.")
+    if cam_height is not None and not math.isfinite(cam_height):
+        raise ValueError(f"cam_height must be finite, got {cam_height!r}.")
 
     bsp_path = install.tf_dir / "maps" / f"{map_name}.bsp"
     payload_info = extract_bsp_payload_info(bsp_path)
@@ -1948,8 +1980,15 @@ def capture_payload_run(
 
     cum = _polyline_cum_lengths(payload_info.path_points)
     total_len = max(1.0, cum[-1])
-    cp_arcs = [(cp, cum[cp.path_index]) for cp in payload_info.checkpoints]
-    stations = plan_director_cameras(payload_info) if camera_mode == "director" else []
+    cp_arcs = [(cp, cum[cp.path_index]) for cp in payload_info.checkpoints if 0 <= cp.path_index < len(cum)]
+    stations = (
+        plan_director_cameras(
+            payload_info,
+            **({"cam_height": float(cam_height)} if cam_height is not None else {}),
+        )
+        if camera_mode == "director"
+        else []
+    )
 
     token = uuid.uuid4().hex[:10]
     dest = _resolve_output_path(out_path, f"payload_{map_name}_{camera_mode}_{token}.mp4")
@@ -2300,8 +2339,23 @@ def capture_payload_run(
                                 result.progress_percent = 100.0
                                 goal_reached_at = now
 
-                    # Optional bot re-sync for narrow bomb carts (or stall detection)
+                    # Stall detection & optional bot re-sync for narrow bomb carts
                     stall_secs = now - last_move_time
+                    if goal_reached_at is None and stall_secs >= 14.0:
+                        result.diagnostics.append(
+                            Diagnostic(
+                                code="CART_STALLED",
+                                severity="error",
+                                stage="capture",
+                                message=(
+                                    f"Cart stopped moving for {stall_secs:.1f}s near "
+                                    f"({cur_pos[0]:.0f}, {cur_pos[1]:.0f}, {cur_pos[2]:.0f}) "
+                                    f"({result.progress_percent:.1f}% progress)."
+                                ),
+                                next_action="Inspect geometry/trigger clearance or bot position at the stall coordinates.",
+                            )
+                        )
+                        break
                     if goal_reached_at is None and effective_reteleport and stall_secs >= 3.0 and (now - last_reteleport_time) >= 3.0:
                         if result.progress_percent < 1.0 and payload_info.setup_length > 0:
                             cfgs.append(
@@ -2317,21 +2371,6 @@ def capture_payload_run(
                         _teleport_bots_to(live_ride)
                         result.bot_reteleports += 1
                         last_reteleport_time = now
-                    elif goal_reached_at is None and stall_secs >= 14.0:
-                        result.diagnostics.append(
-                            Diagnostic(
-                                code="CART_STALLED",
-                                severity="error",
-                                stage="capture",
-                                message=(
-                                    f"Cart stopped moving for {stall_secs:.1f}s near "
-                                    f"({cur_pos[0]:.0f}, {cur_pos[1]:.0f}, {cur_pos[2]:.0f}) "
-                                    f"({result.progress_percent:.1f}% progress)."
-                                ),
-                                next_action="Inspect geometry/trigger clearance or bot position at the stall coordinates.",
-                            )
-                        )
-                        break
 
                 time.sleep(0.55)
 
@@ -2376,11 +2415,12 @@ def capture_payload_run(
             result.ok = True
             return result
         finally:
-            if ff_proc is not None and ff_proc.poll() is None:
+            if ff_proc is not None:
                 _stop_ffmpeg_gracefully(ff_proc)
             if ff_log_fh is not None and not ff_log_fh.closed:
                 ff_log_fh.close()
             _safe_unlink(ff_log_path)
+            _safe_unlink(tmp_mp4)
             cleanup_cmds: list[str] = []
             if vscript_active:
                 safe_ride = payload_info.ride_entity_name.replace('"', "").replace(";", "")
@@ -2390,7 +2430,10 @@ def capture_payload_run(
             if timescale_changed:
                 cleanup_cmds.append(f"host_timescale {saved_timescale or '1'}")
             if cleanup_cmds:
-                cfgs.append(_send_hijack_cfg(install, cleanup_cmds))
+                try:
+                    cfgs.append(_send_hijack_cfg(install, cleanup_cmds))
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
             if focus_sleep_changed and saved_focus_sleep is not None:
                 _restore_cvar(install, "engine_no_focus_sleep", saved_focus_sleep)
             if hud_changed and saved_hud is not None:
@@ -2424,6 +2467,11 @@ def capture_payload_surround(
     cam_height: float | None = None,
 ) -> list[PayloadRunResult]:
     """Record multiple separate 60 FPS full-map capping videos looking in each requested direction."""
+    if not views:
+        raise ValueError("views must contain at least one camera view.")
+    invalid_views = [v for v in views if v not in VALID_PAYLOAD_CAMERAS]
+    if invalid_views:
+        raise ValueError(f"Invalid view(s) {invalid_views!r}; expected entries from {VALID_PAYLOAD_CAMERAS}.")
     base_dir = Path(out_dir).resolve() if out_dir is not None else (Path("build") / "captures" / f"{map_name}_surround").resolve()
     base_dir.mkdir(parents=True, exist_ok=True)
     results: list[PayloadRunResult] = []

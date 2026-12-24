@@ -9,7 +9,7 @@ between `3D Mesh` and `Bounding Box` display modes.
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from tf2_forge.assets import AssetCatalog
@@ -44,15 +44,9 @@ class MdlMeshData:
     triangle_count: int
     lod_used: int
     has_mesh: bool
-    uvs: list[float] = None  # type: ignore[assignment]
-    submeshes: list[dict[str, Any]] = None  # type: ignore[assignment]
+    uvs: list[float] = field(default_factory=list)
+    submeshes: list[dict[str, Any]] = field(default_factory=list)
     source: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.uvs is None:
-            self.uvs = []
-        if self.submeshes is None:
-            self.submeshes = []
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -155,7 +149,7 @@ def _parse_mdl_header_and_meshes(mdl_bytes: bytes) -> tuple[
         models_out: list[tuple[int, list[tuple[int, int]]]] = []
         for m_i in range(min(num_models, 64)):
             m_off = bp_off + model_index + m_i * 148
-            if m_off + 92 > len(mdl_bytes):
+            if m_off < 0 or m_off + 92 > len(mdl_bytes):
                 break
             # mstudiomodel_t: 64s name, i type, f radius, i nummeshes, i meshindex, i numverts, i vertindex
             num_meshes, mesh_index, _num_verts, vert_index = struct.unpack_from("<iiii", mdl_bytes, m_off + 72)
@@ -163,7 +157,7 @@ def _parse_mdl_header_and_meshes(mdl_bytes: bytes) -> tuple[
             mesh_info: list[tuple[int, int]] = []
             for mesh_i in range(min(num_meshes, 128)):
                 me_off = m_off + mesh_index + mesh_i * 116
-                if me_off + 16 > len(mdl_bytes):
+                if me_off < 0 or me_off + 16 > len(mdl_bytes):
                     break
                 mat_idx, _mi, _mv, m_vert_offset = struct.unpack_from("<iiii", mdl_bytes, me_off)
                 mesh_info.append((m_vert_offset, mat_idx))
@@ -188,7 +182,9 @@ def _parse_vvd_vertices(vvd_bytes: bytes, target_lod: int) -> list[tuple[float, 
     fixup_start = fields[13]
     vert_start = fields[14]
 
-    total_raw_verts = max(0, (len(vvd_bytes) - vert_start) // _VVD_VERTEX_SIZE)
+    if vert_start < 0 or vert_start >= len(vvd_bytes):
+        return []
+    total_raw_verts = (len(vvd_bytes) - vert_start) // _VVD_VERTEX_SIZE
     if total_raw_verts == 0:
         return []
 
@@ -196,7 +192,7 @@ def _parse_vvd_vertices(vvd_bytes: bytes, target_lod: int) -> list[tuple[float, 
         off = vert_start + raw_idx * _VVD_VERTEX_SIZE
         return _VVD_POS_NORM_UV_STRUCT.unpack_from(vvd_bytes, off)
 
-    if num_fixups > 0 and fixup_start > 0:
+    if num_fixups > 0 and 0 < fixup_start < len(vvd_bytes):
         verts: list[tuple[float, float, float, float, float, float, float, float]] = []
         for fi in range(num_fixups):
             foff = fixup_start + fi * _VVD_FIXUP_STRUCT.size
@@ -209,7 +205,7 @@ def _parse_vvd_vertices(vvd_bytes: bytes, target_lod: int) -> list[tuple[float, 
                     verts.append(_read_vert(idx))
         return verts
 
-    count = min(num_lod_verts, total_raw_verts)
+    count = max(0, min(num_lod_verts, total_raw_verts))
     return [_read_vert(i) for i in range(count)]
 
 
@@ -230,6 +226,8 @@ def _extract_vtx_triangles(
         return [], [], [], [], []
     num_bodyparts = hdr[8]
     bodypart_off = hdr[9]
+    if num_bodyparts <= 0 or bodypart_off < 0:
+        return [], [], [], [], []
 
     positions: list[float] = []
     normals: list[float] = []
@@ -257,7 +255,7 @@ def _extract_vtx_triangles(
 
     for bp_i in range(min(num_bodyparts, len(mdl_bodyparts))):
         bp_pos = bodypart_off + bp_i * _VTX_BODYPART_STRUCT.size
-        if bp_pos + _VTX_BODYPART_STRUCT.size > len(vtx_bytes):
+        if bp_pos < 0 or bp_pos + _VTX_BODYPART_STRUCT.size > len(vtx_bytes):
             break
         vtx_num_models, vtx_model_off = _VTX_BODYPART_STRUCT.unpack_from(vtx_bytes, bp_pos)
         if vtx_num_models <= 0 or not mdl_bodyparts[bp_i]:
@@ -266,14 +264,14 @@ def _extract_vtx_triangles(
         # Render model 0 (default bodygroup) for each bodypart.
         m_i = 0
         m_pos = bp_pos + vtx_model_off + m_i * _VTX_MODEL_STRUCT.size
-        if m_pos + _VTX_MODEL_STRUCT.size > len(vtx_bytes):
+        if m_pos < 0 or m_pos + _VTX_MODEL_STRUCT.size > len(vtx_bytes):
             continue
         vtx_num_lods, vtx_lod_off = _VTX_MODEL_STRUCT.unpack_from(vtx_bytes, m_pos)
         if vtx_num_lods <= 0:
             continue
         lod_i = max(0, min(target_lod, vtx_num_lods - 1))
         lod_pos = m_pos + vtx_lod_off + lod_i * _VTX_LOD_STRUCT.size
-        if lod_pos + _VTX_LOD_STRUCT.size > len(vtx_bytes):
+        if lod_pos < 0 or lod_pos + _VTX_LOD_STRUCT.size > len(vtx_bytes):
             continue
 
         num_meshes, mesh_off, _switch_pt = _VTX_LOD_STRUCT.unpack_from(vtx_bytes, lod_pos)
@@ -281,7 +279,7 @@ def _extract_vtx_triangles(
 
         for mesh_i in range(min(num_meshes, len(mdl_mesh_info))):
             mesh_pos = lod_pos + mesh_off + mesh_i * _VTX_MESH_STRUCT.size
-            if mesh_pos + _VTX_MESH_STRUCT.size > len(vtx_bytes):
+            if mesh_pos < 0 or mesh_pos + _VTX_MESH_STRUCT.size > len(vtx_bytes):
                 break
             num_sgs, sg_off, _mflags = _VTX_MESH_STRUCT.unpack_from(vtx_bytes, mesh_pos)
             m_vert_off, mat_idx = mdl_mesh_info[mesh_i]
@@ -291,7 +289,7 @@ def _extract_vtx_triangles(
 
             for sg_i in range(num_sgs):
                 sg_pos = mesh_pos + sg_off + sg_i * _VTX_STRIPGROUP_STRUCT.size
-                if sg_pos + _VTX_STRIPGROUP_STRUCT.size > len(vtx_bytes):
+                if sg_pos < 0 or sg_pos + _VTX_STRIPGROUP_STRUCT.size > len(vtx_bytes):
                     break
                 sg_num_verts, sg_vert_off, sg_num_idx, sg_idx_off, sg_num_strips, sg_strip_off, _sg_flags = (
                     _VTX_STRIPGROUP_STRUCT.unpack_from(vtx_bytes, sg_pos)
@@ -317,7 +315,7 @@ def _extract_vtx_triangles(
 
                 for st_i in range(sg_num_strips):
                     st_pos = sg_pos + sg_strip_off + st_i * _VTX_STRIP_STRUCT.size
-                    if st_pos + _VTX_STRIP_STRUCT.size > len(vtx_bytes):
+                    if st_pos < 0 or st_pos + _VTX_STRIP_STRUCT.size > len(vtx_bytes):
                         break
                     st_num_idx, st_idx_off, _sv, _svo, _sb, st_flags, _nbsc, _bsco = (
                         _VTX_STRIP_STRUCT.unpack_from(vtx_bytes, st_pos)
@@ -398,7 +396,8 @@ def extract_mdl_mesh(
             vvd_bytes = vvd_entry.read_bytes()
             vtx_bytes = vtx_entry.read_bytes()
             # Choose LOD: prefer `preferred_lod` if it exists and yields geometry, else LOD 0.
-            for lod_try in (preferred_lod, 0):
+            lod_candidates = (preferred_lod, 0) if preferred_lod > 0 else (0,)
+            for lod_try in lod_candidates:
                 verts = _parse_vvd_vertices(vvd_bytes, lod_try)
                 if not verts:
                     continue

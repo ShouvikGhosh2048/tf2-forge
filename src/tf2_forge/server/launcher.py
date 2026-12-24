@@ -8,6 +8,7 @@ already-installed map is never truncated if TF2 is still releasing the handle.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -99,12 +100,16 @@ def is_tf2_running() -> bool:
     if sys.platform != "win32":
         return False
     for exe in ("tf_win64.exe", "tf.exe"):
-        proc = subprocess.run(
-            ["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                ["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            continue
         if exe.lower() in (proc.stdout or "").lower():
             return True
     return False
@@ -138,7 +143,13 @@ def _write_play_cfg(
     else:
         lines.append("tf_bot_quota 0")
 
-    cfg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = "\n".join(lines) + "\n"
+    if rcon_password is not None and sys.platform != "win32":
+        fd = os.open(cfg_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    else:
+        cfg_path.write_text(text, encoding="utf-8")
     return cfg_path
 
 
@@ -202,7 +213,18 @@ def _check_nav_status(install: TF2Install, map_name: str, bsp_path: Path, bots: 
 def _redact_secret(cmd: list[str], secret: str | None) -> list[str]:
     if not secret:
         return list(cmd)
-    return ["<REDACTED>" if tok == secret else tok for tok in cmd]
+    redacted: list[str] = []
+    redact_next = False
+    for tok in cmd:
+        if redact_next:
+            redacted.append("<REDACTED>")
+            redact_next = False
+        elif tok.lower() == "+rcon_password":
+            redacted.append(tok)
+            redact_next = True
+        else:
+            redacted.append(tok)
+    return redacted
 
 
 def launch_or_reload_map(

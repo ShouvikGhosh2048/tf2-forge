@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 import time
@@ -122,14 +123,23 @@ class _PreviewState:
         with self._lock:
             sig = self._compute_mtime_sig()
             changed = sig != self._last_sig
+            error: str | None = None
             if changed:
-                self.refresh_if_changed(force=True)
-            return {
+                try:
+                    self.refresh_if_changed(force=True)
+                except Exception as exc:
+                    self._last_sig = sig
+                    changed = False
+                    error = str(exc)
+            out: dict[str, Any] = {
                 "version": self._version,
                 "changed": changed,
                 "map_name": self.map_name,
                 "notes_path": str(self.notes_path),
             }
+            if error is not None:
+                out["error"] = error
+            return out
 
     def refresh_if_changed(self, *, force: bool = False) -> PreviewScene:
         with self._lock:
@@ -165,7 +175,11 @@ class _PreviewState:
                 return []
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-                return data if isinstance(data, list) else data.get("pins", [])
+                if isinstance(data, list):
+                    return data
+                if isinstance(data, dict) and isinstance(data.get("pins"), list):
+                    return data["pins"]
+                return []
             except (OSError, ValueError):
                 return []
 
@@ -186,26 +200,42 @@ class _PreviewState:
         with self._lock:
             pins = self.load_notes()
             pos = item.get("pos", [0.0, 0.0, 0.0])
+            if not isinstance(pos, (list, tuple)) or len(pos) != 3:
+                raise ValueError("`pos` must be a 3-element [x, y, z] list.")
+            pos_xyz = [round(float(pos[0]), 1), round(float(pos[1]), 1), round(float(pos[2]), 1)]
+            if not all(math.isfinite(v) for v in pos_xyz):
+                raise ValueError("`pos` coordinates must be finite numbers.")
             camera_out: dict[str, Any] | None = None
             raw_cam = item.get("camera")
             if isinstance(raw_cam, dict):
                 cam_mode = str(raw_cam.get("mode", "fly"))
                 if cam_mode == "2d" and isinstance(raw_cam.get("target"), (list, tuple)) and len(raw_cam["target"]) == 3:
+                    target_xyz = [round(float(v), 1) for v in raw_cam["target"]]
+                    dist_val = round(float(raw_cam.get("dist", 1200.0)), 1)
+                    if not all(math.isfinite(v) for v in (*target_xyz, dist_val)):
+                        raise ValueError("`camera` values must be finite numbers.")
                     camera_out = {
                         "mode": "2d",
-                        "target": [round(float(v), 1) for v in raw_cam["target"]],
-                        "dist": round(float(raw_cam.get("dist", 1200.0)), 1),
+                        "target": target_xyz,
+                        "dist": dist_val,
                     }
                 elif isinstance(raw_cam.get("pos"), (list, tuple)) and len(raw_cam["pos"]) == 3:
+                    cam_pos = [round(float(v), 1) for v in raw_cam["pos"]]
+                    cam_yaw = round(float(raw_cam.get("yaw", 0.0)), 1)
+                    cam_pitch = round(float(raw_cam.get("pitch", 0.0)), 1)
+                    if not all(math.isfinite(v) for v in (*cam_pos, cam_yaw, cam_pitch)):
+                        raise ValueError("`camera` values must be finite numbers.")
                     camera_out = {
                         "mode": "fly",
-                        "pos": [round(float(v), 1) for v in raw_cam["pos"]],
-                        "yaw": round(float(raw_cam.get("yaw", 0.0)), 1),
-                        "pitch": round(float(raw_cam.get("pitch", 0.0)), 1),
+                        "pos": cam_pos,
+                        "yaw": cam_yaw,
+                        "pitch": cam_pitch,
                     }
+            raw_id = item.get("id")
+            pin_id = str(raw_id).strip() if raw_id else f"pin_{uuid.uuid4().hex[:8]}"
             pin = {
-                "id": item.get("id") or f"pin_{uuid.uuid4().hex[:8]}",
-                "pos": [round(float(pos[0]), 1), round(float(pos[1]), 1), round(float(pos[2]), 1)],
+                "id": pin_id,
+                "pos": pos_xyz,
                 "text": str(item.get("text", "")).strip(),
                 "context": str(item.get("context", "")).strip(),
                 "asset": str(item.get("asset", "")).strip() or None,
@@ -231,6 +261,8 @@ class _PreviewState:
 
     def get_asset_mesh(self, model_path: str) -> dict[str, Any] | None:
         key = model_path.replace("\\", "/").strip().lstrip("/").lower()
+        if not key:
+            return None
         if not key.endswith(".mdl"):
             key += ".mdl"
         with self._lock:
@@ -258,7 +290,10 @@ def _make_handler(state: _PreviewState) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
 
         def _send_json(self, obj: Any, status: int = HTTPStatus.OK) -> None:
             self._send_bytes(
@@ -339,7 +374,12 @@ def _make_handler(state: _PreviewState) -> type[BaseHTTPRequestHandler]:
                 if entry is None:
                     self._send_json({"ok": False, "error": f"Asset not found: {asset_path}"}, status=HTTPStatus.NOT_FOUND)
                     return
-                self._send_json({"ok": True, "info": inspect_asset(entry)})
+                try:
+                    info = inspect_asset(entry)
+                except (OSError, ValueError) as exc:
+                    self._send_json({"ok": False, "error": f"Failed to inspect asset: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+                self._send_json({"ok": True, "info": info})
                 return
 
             if path == "/api/assets/mesh":
@@ -359,13 +399,17 @@ def _make_handler(state: _PreviewState) -> type[BaseHTTPRequestHandler]:
                 if state.install is None or not map_arg:
                     self._send_json({"ok": False, "error": "Missing TF2 install or map name."}, status=HTTPStatus.BAD_REQUEST)
                     return
-                bsp_path = Path(map_arg)
-                if not bsp_path.is_file():
-                    bsp_path = state.install.maps_dir / (map_arg if map_arg.endswith(".bsp") else f"{map_arg}.bsp")
-                if not bsp_path.is_file():
+                maps_root = state.install.maps_dir.resolve()
+                fname = map_arg if map_arg.lower().endswith(".bsp") else f"{map_arg}.bsp"
+                bsp_path = (maps_root / fname).resolve()
+                if maps_root not in bsp_path.parents or bsp_path.suffix.lower() != ".bsp" or not bsp_path.is_file():
                     self._send_json({"ok": False, "error": f"BSP not found: {map_arg}"}, status=HTTPStatus.NOT_FOUND)
                     return
-                pal = extract_bsp_palette(bsp_path, catalog=state.catalog, include_tools=False)
+                try:
+                    pal = extract_bsp_palette(bsp_path, catalog=state.catalog, include_tools=False)
+                except (OSError, ValueError) as exc:
+                    self._send_json({"ok": False, "error": f"Invalid BSP: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+                    return
                 self._send_json(
                     {
                         "ok": True,
@@ -384,14 +428,34 @@ def _make_handler(state: _PreviewState) -> type[BaseHTTPRequestHandler]:
             if parsed.path != "/api/notes":
                 self._send_json({"ok": False, "error": "Not found"}, status=HTTPStatus.NOT_FOUND)
                 return
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(min(length, 65536))
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json({"ok": False, "error": "Invalid Content-Length"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if length < 0:
+                self._send_json({"ok": False, "error": "Invalid Content-Length"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if length > 65536:
+                self._send_json(
+                    {"ok": False, "error": "Request body too large"},
+                    status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                )
+                return
+            raw = self.rfile.read(length) if length > 0 else b""
             try:
                 data = json.loads(raw.decode("utf-8"))
             except ValueError:
                 self._send_json({"ok": False, "error": "Invalid JSON body"}, status=HTTPStatus.BAD_REQUEST)
                 return
-            pin = state.add_note(data)
+            if not isinstance(data, dict):
+                self._send_json({"ok": False, "error": "JSON body must be an object"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                pin = state.add_note(data)
+            except (ValueError, TypeError) as exc:
+                self._send_json({"ok": False, "error": f"Invalid note payload: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+                return
             self._send_json({"ok": True, "pin": pin, "notes_path": str(state.notes_path)}, status=HTTPStatus.CREATED)
 
         def do_DELETE(self) -> None:  # noqa: N802
@@ -434,6 +498,7 @@ def create_preview_server(
         notes_dir=notes_dir,
     )
     server = ThreadingHTTPServer((host, port), _make_handler(state))
+    server.daemon_threads = True
     return server, state
 
 

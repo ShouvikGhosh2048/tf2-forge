@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import socket
 import struct
@@ -20,6 +21,7 @@ from tf2_forge.cli import build_parser, main as cli_main
 from tf2_forge.config import TF2Install
 from tf2_forge.server.dedicated import (
     ManagedServerState,
+    _redact_command,
     get_server_status,
     load_server_state,
     resolve_rcon_target,
@@ -28,8 +30,8 @@ from tf2_forge.server.dedicated import (
     stop_dedicated_server,
     sync_map_to_dedicated_server,
 )
-from tf2_forge.server.launcher import _check_nav_status, launch_or_reload_map
-from tf2_forge.server.nav import NAV_MAGIC, generate_nav_mesh, inspect_nav_file
+from tf2_forge.server.launcher import _check_nav_status, _redact_secret, launch_or_reload_map
+from tf2_forge.server.nav import NAV_MAGIC, _wait_for_valid_nav_file, generate_nav_mesh, inspect_nav_file
 from tf2_forge.server.rcon import (
     SERVERDATA_AUTH,
     SERVERDATA_AUTH_RESPONSE,
@@ -200,6 +202,14 @@ class TestSourceRCON(unittest.TestCase):
 
                 # `quit` closes the socket cleanly.
                 self.assertEqual(client.execute("quit"), "")
+                self.assertFalse(client.connected)
+                self.assertFalse(client.authenticated)
+
+    def test_rcon_timeout_validation_rejects_non_finite(self) -> None:
+        with self.assertRaises(ValueError):
+            RCONClient("127.0.0.1", 27015, "pw", timeout=math.nan)
+        with self.assertRaises(ValueError):
+            RCONClient("127.0.0.1", 27015, "pw", timeout=math.inf)
 
     def test_bad_password_raises_auth_error_and_rcon_exec_diagnostic(self) -> None:
         with _FakeSourceRCONServer(password="correct_pw") as srv:
@@ -381,6 +391,29 @@ class TestNavInspectionAndStateMachine(unittest.TestCase):
             self.assertEqual(res.state, "done")
             self.assertEqual(res.nav_info.area_count if res.nav_info else 0, 55)
             self.assertTrue(res.bsp_size_matches)
+
+    def test_wait_for_valid_nav_file_rejects_unanalyzed_at_deadline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            nav = Path(tmp) / "koth_unanalyzed.nav"
+            nav.write_bytes(_build_nav_bytes(save_bsp_size=100, is_analyzed=False, area_count=20))
+            fake_clock = [0.0]
+
+            def fake_sleep(dt: float) -> None:
+                fake_clock[0] += dt
+
+            with (
+                patch("tf2_forge.server.nav.time.monotonic", side_effect=lambda: fake_clock[0]),
+                patch("tf2_forge.server.nav.time.sleep", side_effect=fake_sleep),
+            ):
+                info, err = _wait_for_valid_nav_file(nav, timeout=1.0, poll_interval=1.0, require_analyzed=True)
+                self.assertIsNone(info)
+                self.assertIsNone(err)
+
+                # Allowed when require_analyzed=False
+                fake_clock[0] = 0.0
+                info2, err2 = _wait_for_valid_nav_file(nav, timeout=1.0, poll_interval=1.0, require_analyzed=False)
+                self.assertIsNotNone(info2)
+                self.assertIsNone(err2)
 
 
 class TestDedicatedServerAndCLI(unittest.TestCase):
@@ -631,6 +664,32 @@ class TestDedicatedServerAndCLI(unittest.TestCase):
             self.assertEqual(nav_payload["transport"], "rcon")
             self.assertEqual(nav_payload["state"], "up_to_date")
             self.assertEqual(Path(nav_payload["nav_path"]), ds_maps / "koth_managed.nav")
+
+    def test_sync_same_file_and_exact_password_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ds_dir = Path(tmp) / "ds"
+            ds_maps = ds_dir / "tf" / "maps"
+            ds_maps.mkdir(parents=True)
+            bsp = ds_maps / "koth_same.bsp"
+            nav = ds_maps / "koth_same.nav"
+            bsp.write_bytes(b"BSPDATA")
+            nav.write_bytes(_build_nav_bytes(save_bsp_size=7, area_count=5))
+
+            res = sync_map_to_dedicated_server(ds_dir, "koth_same", bsp_path=bsp, nav_path=nav)
+            self.assertTrue(res["ok"])
+            self.assertEqual(Path(res["installed_bsp_path"]), bsp)
+            self.assertEqual(Path(res["installed_nav_path"]), nav)
+
+        # Redaction only replaces the argument following +rcon_password, never unrelated flags like "tf" or "0".
+        cmd = ["srcds.exe", "-game", "tf", "+sv_pure", "0", "+rcon_password", "tf", "+map", "koth_test"]
+        self.assertEqual(
+            _redact_command(cmd, "tf"),
+            ["srcds.exe", "-game", "tf", "+sv_pure", "0", "+rcon_password", "<REDACTED>", "+map", "koth_test"],
+        )
+        self.assertEqual(
+            _redact_secret(cmd, "tf"),
+            ["srcds.exe", "-game", "tf", "+sv_pure", "0", "+rcon_password", "<REDACTED>", "+map", "koth_test"],
+        )
 
 
 if __name__ == "__main__":

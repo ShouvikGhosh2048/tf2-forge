@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -15,8 +16,10 @@ from unittest.mock import patch
 from tf2_forge.cli import build_parser, main as cli_main
 from tf2_forge.config import TF2Install
 from tf2_forge.server.capture import (
+    _ConsoleLogReader,
     _is_complete_jpeg,
-    capture_current,
+    _send_hijack_cfg,
+    capture_payload_surround,
     capture_realtime_video,
     capture_shot,
     capture_startmovie_video,
@@ -308,6 +311,32 @@ class TestCaptureHelpers(unittest.TestCase):
             # Owned startmovie JPEGs in tf/ were cleaned up
             self.assertEqual(list((tf2_root / "tf").glob("tf2_forge_sm_*.jpg")), [])
 
+            # If ffmpeg times out after frames are staged, non-empty scratch_dir must be retained
+            out_timeout = Path(tmp) / "timeout.mp4"
+            with contextlib.chdir(tmp), patch("tf2_forge.server.capture.is_tf2_running", return_value=True), patch(
+                "tf2_forge.server.capture.shutil.which", return_value="ffmpeg"
+            ), patch(
+                "tf2_forge.server.capture.tf2_hijack_lock", side_effect=lambda: contextlib.nullcontext()
+            ), patch("tf2_forge.server.capture._query_cvar", return_value="0"), patch(
+                "tf2_forge.server.capture._send_hijack_cfg", side_effect=_fake_send
+            ), patch(
+                "tf2_forge.server.capture.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd="ffmpeg", timeout=180),
+            ):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    capture_startmovie_video(
+                        install,
+                        duration=1.0,
+                        fps=5,
+                        out_path=out_timeout,
+                        wall_timeout=2.0,
+                        settle_spectator=0.01,
+                        settle_pose=0.01,
+                    )
+            retained = list((Path(tmp) / "build" / "captures").glob("_sm_*"))
+            self.assertEqual(len(retained), 1)
+            self.assertEqual(len(list(retained[0].glob("frame_*.jpg"))), 5)
+
     def test_payload_run_director_stations_and_cli_parsing(self) -> None:
         from tf2_forge.bsp import BSPPayloadCheckpoint, BSPPayloadInfo
         from tf2_forge.server.capture import plan_director_cameras
@@ -518,6 +547,133 @@ class TestCaptureHelpers(unittest.TestCase):
             self.assertEqual(res.video_path, out_mp4.resolve())
             self.assertTrue(out_mp4.is_file())
             self.assertIn("PAYLOAD_RUN_INCOMPLETE", {d.code for d in res.diagnostics})
+
+    def test_send_hijack_cfg_cleans_temp_file_on_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tf2_root = Path(tmp) / "TF2"
+            (tf2_root / "tf" / "cfg").mkdir(parents=True)
+            (tf2_root / "tf_win64.exe").write_bytes(b"")
+            install = TF2Install(root=tf2_root)
+
+            with patch(
+                "tf2_forge.server.capture.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd=["tf_win64.exe"], timeout=20),
+            ):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    _send_hijack_cfg(install, ["echo hello"])
+
+            self.assertEqual(list((tf2_root / "tf" / "cfg").glob("tf2_forge_cap_*.cfg")), [])
+
+    def test_console_log_reader_poll_region_reads_lines_arriving_at_deadline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "console.log"
+            log_path.write_text("", encoding="utf-8")
+            reader = _ConsoleLogReader(log_path)
+
+            fake_clock = [0.0]
+
+            def fake_sleep(dt: float) -> None:
+                fake_clock[0] += dt
+                # Lines arrive right as the final sleep crosses the deadline.
+                log_path.write_text("BEGIN_M\nhello\nEND_M\n", encoding="utf-8")
+
+            with (
+                patch("tf2_forge.server.capture.time.monotonic", side_effect=lambda: fake_clock[0]),
+                patch("tf2_forge.server.capture.time.sleep", side_effect=fake_sleep),
+            ):
+                region = reader.poll_region("BEGIN_M", "END_M", timeout=0.05)
+
+            self.assertEqual(region, ["hello"])
+
+    def test_payload_surround_validates_views_before_capturing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            install = TF2Install(root=Path(tmp))
+            with patch("tf2_forge.server.capture.capture_payload_run") as mock_run:
+                with self.assertRaises(ValueError):
+                    capture_payload_surround(install, "pl_test", views=[])
+                with self.assertRaises(ValueError):
+                    capture_payload_surround(install, "pl_test", views=["forward", "bogus"])
+                mock_run.assert_not_called()
+
+    def test_player_move_releases_once_and_unlinks_cfgs_on_cleanup_error(self) -> None:
+        from tf2_forge.server.capture import CameraPose
+        from tf2_forge.server.controller import player_move
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tf_dir = Path(tmp) / "tf"
+            (tf_dir / "cfg").mkdir(parents=True)
+            install = TF2Install(root=Path(tmp))
+            sent: list[list[str]] = []
+
+            def fake_send(_inst: TF2Install, cmds: list[str]) -> Path:
+                sent.append(list(cmds))
+                p = tf_dir / "cfg" / f"mv_{len(sent)}.cfg"
+                p.write_text("", encoding="utf-8")
+                return p
+
+            pose_a = CameraPose(pos=(0.0, 0.0, 64.0), angles=(0.0, 0.0, 0.0))
+            pose_b = CameraPose(pos=(200.0, 0.0, 64.0), angles=(0.0, 0.0, 0.0))
+            with (
+                patch("tf2_forge.server.controller.is_tf2_running", return_value=True),
+                patch("tf2_forge.server.controller.tf2_hijack_lock", side_effect=lambda **_: contextlib.nullcontext()),
+                patch("tf2_forge.server.controller._send_hijack_cfg", side_effect=fake_send),
+                patch("tf2_forge.server.controller.get_player_pose", side_effect=[pose_a, pose_b]),
+                patch("tf2_forge.server.controller.time.sleep", return_value=None),
+            ):
+                res = player_move(install, action="forward", duration=0.5)
+
+            self.assertTrue(res.ok)
+            # Exactly one move cfg + one release cfg (no duplicate release in finally)
+            self.assertEqual(len(sent), 2)
+            self.assertEqual(list((tf_dir / "cfg").glob("mv_*.cfg")), [])
+
+            # If sleep raises and finally's release send fails, earlier cfg is still unlinked and original error propagates
+            sent.clear()
+            calls = [0]
+
+            def failing_release(_inst: TF2Install, cmds: list[str]) -> Path:
+                calls[0] += 1
+                if calls[0] == 1:
+                    p = tf_dir / "cfg" / "mv_held.cfg"
+                    p.write_text("", encoding="utf-8")
+                    return p
+                raise OSError("hijack failed")
+
+            with (
+                patch("tf2_forge.server.controller.is_tf2_running", return_value=True),
+                patch("tf2_forge.server.controller.tf2_hijack_lock", side_effect=lambda **_: contextlib.nullcontext()),
+                patch("tf2_forge.server.controller._send_hijack_cfg", side_effect=failing_release),
+                patch("tf2_forge.server.controller.get_player_pose", return_value=pose_a),
+                patch("tf2_forge.server.controller.time.sleep", side_effect=RuntimeError("interrupted")),
+            ):
+                with self.assertRaises(RuntimeError):
+                    player_move(install, action="forward", duration=0.5)
+
+            self.assertEqual(list((tf_dir / "cfg").glob("mv_*.cfg")), [])
+
+            # If the initial +forward hijack call times out, finally must still attempt key release
+            sent.clear()
+
+            def timeout_on_first(_inst: TF2Install, cmds: list[str]) -> Path:
+                sent.append(list(cmds))
+                if len(sent) == 1:
+                    raise subprocess.TimeoutExpired(cmd="tf_win64.exe", timeout=15)
+                p = tf_dir / "cfg" / "mv_rel.cfg"
+                p.write_text("", encoding="utf-8")
+                return p
+
+            with (
+                patch("tf2_forge.server.controller.is_tf2_running", return_value=True),
+                patch("tf2_forge.server.controller.tf2_hijack_lock", side_effect=lambda **_: contextlib.nullcontext()),
+                patch("tf2_forge.server.controller._send_hijack_cfg", side_effect=timeout_on_first),
+                patch("tf2_forge.server.controller.get_player_pose", return_value=pose_a),
+            ):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    player_move(install, action="forward", duration=0.5)
+
+            self.assertEqual(len(sent), 2)
+            self.assertIn("-forward", sent[1])
+            self.assertEqual(list((tf_dir / "cfg").glob("mv_*.cfg")), [])
 
 
 if __name__ == "__main__":

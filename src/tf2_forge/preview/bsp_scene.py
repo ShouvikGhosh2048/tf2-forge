@@ -14,6 +14,7 @@ import os
 import re
 import struct
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -69,9 +70,6 @@ _SKIP_SURF_FLAGS = SURF_SKY2D | SURF_SKY | SURF_TRIGGER | SURF_NODRAW | SURF_HIN
 _LUMP_HEADER = struct.Struct("<IIII")
 _GAME_LUMP_ENTRY = struct.Struct("<4sHHii")
 _PLANE_STRUCT = struct.Struct("<3ffi")
-_TEXDATA_STRUCT = struct.Struct("<3fiiiii")  # 32 bytes
-_TEXINFO_STRUCT = struct.Struct("<16fii")  # 72 bytes
-_FACE_STRUCT = struct.Struct("<HBBihhhh4Bif4iihhI")  # 56 bytes
 _MODEL_STRUCT = struct.Struct("<3f3f3fiii")  # 48 bytes
 _DISPINFO_HEAD = struct.Struct("<3fiii")  # first 24 bytes of 176-byte ddispinfo_t
 _DISPINFO_STRIDE = 176
@@ -201,11 +199,17 @@ class BSPPakAssetEntry:
     _member_name: str
 
     def read_bytes(self) -> bytes:
-        return self._zf.read(self._member_name)
+        try:
+            return self._zf.read(self._member_name)
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error) as exc:
+            raise OSError(f"Failed to read pakfile entry {self._member_name}: {exc}") from exc
 
     def read_head(self, max_bytes: int) -> bytes:
-        with self._zf.open(self._member_name, "r") as member:
-            return member.read(max_bytes)
+        try:
+            with self._zf.open(self._member_name, "r") as member:
+                return member.read(max_bytes)
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error) as exc:
+            raise OSError(f"Failed to read pakfile entry {self._member_name}: {exc}") from exc
 
 
 class BSPPakOverlayCatalog:
@@ -234,8 +238,11 @@ class BSPPakOverlayCatalog:
         if not self._path.is_file():
             return
         fp: io.BufferedReader | None = None
+        zf: zipfile.ZipFile | None = None
         try:
             fp = self._path.open("rb")
+            file_size = fp.seek(0, os.SEEK_END)
+            fp.seek(0)
             head = fp.read(8)
             if len(head) < 8:
                 fp.close()
@@ -244,9 +251,13 @@ class BSPPakOverlayCatalog:
             if magic != VBSP_MAGIC or version < 19 or version > 21:
                 fp.close()
                 return
-            fp.seek(8 + LUMP_PAKFILE * 16)
+            lump_pos = 8 + LUMP_PAKFILE * 16
+            if lump_pos + 16 > file_size:
+                fp.close()
+                return
+            fp.seek(lump_pos)
             off, length, _, _ = _LUMP_HEADER.unpack(fp.read(16))
-            if off <= 0 or length < 22:
+            if off <= 0 or length < 22 or off + length > file_size:
                 fp.close()
                 return
             zf = zipfile.ZipFile(_FileSlice(fp, off, length), mode="r")
@@ -261,6 +272,11 @@ class BSPPakOverlayCatalog:
             self._zf = zf
             self._entries = entries
         except (OSError, struct.error, zipfile.BadZipFile):
+            if zf is not None:
+                try:
+                    zf.close()
+                except OSError:
+                    pass
             if fp is not None:
                 try:
                     fp.close()
@@ -365,10 +381,9 @@ def open_bsp_pak_overlay(
     return BSPPakOverlayCatalog(bsp_path, base_catalog=base_catalog)
 
 
-def _parse_bsp_entities(entity_text: str) -> tuple[str, list[dict[str, Any]], Vec3 | None]:
-    """Parse Lump 0 entity blocks into `(skyname, raw_entities, sky_camera_origin)`."""
+def _parse_bsp_entities(entity_text: str) -> tuple[str, list[dict[str, Any]]]:
+    """Parse Lump 0 entity blocks into `(skyname, raw_entities)`."""
     skyname = "sky_tf2_04"
-    sky_cam: Vec3 | None = None
     entities: list[dict[str, Any]] = []
 
     for block_match in _ENTITY_BLOCK_RE.finditer(entity_text):
@@ -387,11 +402,10 @@ def _parse_bsp_entities(entity_text: str) -> tuple[str, list[dict[str, Any]], Ve
             skyname = props.get("skyname", skyname)
             continue
         if low == "sky_camera":
-            sky_cam = _parse_vec3(props.get("origin"))
             continue
         entities.append({"classname": cls, "properties": props, "raw_connections": conns})
 
-    return skyname, entities, sky_cam
+    return skyname, entities
 
 
 def _parse_sprp_placements(sprp_data: bytes) -> list[dict[str, Any]]:
@@ -461,7 +475,10 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         if version < 19 or version > 21:
             raise BSPFormatError(f"Unsupported VBSP version {version} in {path}")
 
-        lumps = [_LUMP_HEADER.unpack(f.read(16)) for _ in range(64)]
+        lump_dir = f.read(64 * 16)
+        if len(lump_dir) < 64 * 16:
+            raise BSPFormatError(f"Truncated BSP lump directory in {path}")
+        lumps = [_LUMP_HEADER.unpack_from(lump_dir, i * 16) for i in range(64)]
 
         def _read_lump(idx: int) -> bytes:
             off, length, _, _ = lumps[idx]
@@ -488,15 +505,22 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         gl_off, gl_len, _, _ = lumps[LUMP_GAME_LUMP]
         if gl_off > 0 and gl_len >= 4:
             f.seek(gl_off)
-            (gcount,) = struct.unpack("<i", f.read(4))
-            g_entries = [_GAME_LUMP_ENTRY.unpack(f.read(16)) for _ in range(max(0, min(gcount, 256)))]
-            for gid, _gf, _gv, gofs, glen in g_entries:
-                if gid == SPRP_LUMP_ID and gofs > 0 and glen > 0:
-                    f.seek(gofs)
-                    sprp_placements = _parse_sprp_placements(decompress_lump_if_lzma(f.read(glen)))
-                    break
+            raw_gcount = f.read(4)
+            if len(raw_gcount) == 4:
+                (gcount,) = struct.unpack("<i", raw_gcount)
+                max_entries = max(0, min(gcount, 256, (gl_len - 4) // 16))
+                g_raw = f.read(max_entries * 16)
+                g_entries = [
+                    _GAME_LUMP_ENTRY.unpack_from(g_raw, i * 16)
+                    for i in range(len(g_raw) // 16)
+                ]
+                for gid, _gf, _gv, gofs, glen in g_entries:
+                    if gid == SPRP_LUMP_ID and gofs > 0 and glen > 0:
+                        f.seek(gofs)
+                        sprp_placements = _parse_sprp_placements(decompress_lump_if_lzma(f.read(glen)))
+                        break
 
-    skyname, raw_entities, sky_cam = _parse_bsp_entities(ent_text)
+    skyname, raw_entities = _parse_bsp_entities(ent_text)
 
     # Compute playable envelope from spawns & objectives, rejecting outlier post-match podium rooms / 3D skyboxes
     raw_anchors: list[Vec3] = []
@@ -681,6 +705,8 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         )
         has_rot = abs(angles[0]) > 1e-6 or abs(angles[1]) > 1e-6 or abs(angles[2]) > 1e-6
 
+        if first_face_idx < 0 or face_count <= 0:
+            return
         for fi in range(first_face_idx, min(first_face_idx + face_count, total_faces)):
             foff = fi * 56
             planenum, side_flag, _on_node, first_edge, num_edges, texinfo_idx, disp_idx = struct.unpack_from(
@@ -778,8 +804,8 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
                                 p01 = pts_grid[r_i][c_i + 1]
                                 n1 = _normalize(_cross(_sub(p11, p00), _sub(p10, p00)))
                                 n2 = _normalize(_cross(_sub(p01, p00), _sub(p11, p00)))
-                                _emit_tri(p00, p10, p11, n1, rgb, mat_idx, uv_proj)
-                                _emit_tri(p00, p11, p01, n2, rgb, mat_idx, uv_proj)
+                                _emit_tri(p00, p11, p10, n1, rgb, mat_idx, uv_proj)
+                                _emit_tri(p00, p01, p11, n2, rgb, mat_idx, uv_proj)
                         disp_count_kept += 1
                         continue
 

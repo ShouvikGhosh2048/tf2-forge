@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -19,13 +18,14 @@ from tf2_forge.preview.mdl_mesh import extract_mdl_mesh
 from tf2_forge.preview.nav_mesh import NavMeshData, parse_nav_mesh, parse_nav_mesh_bytes
 from tf2_forge.preview.vtf_decode import decode_material_texture
 
+_NUM_RE = r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
 _PLANE_RE = re.compile(
-    r"\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\)\s*"
-    r"\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\)\s*"
-    r"\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\)"
+    rf"\(\s*({_NUM_RE})\s+({_NUM_RE})\s+({_NUM_RE})\s*\)\s*"
+    rf"\(\s*({_NUM_RE})\s+({_NUM_RE})\s+({_NUM_RE})\s*\)\s*"
+    rf"\(\s*({_NUM_RE})\s+({_NUM_RE})\s+({_NUM_RE})\s*\)"
 )
 _UV_AXIS_RE = re.compile(
-    r"\[\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\]\s*(-?\d+(?:\.\d+)?)"
+    rf"\[\s*({_NUM_RE})\s+({_NUM_RE})\s+({_NUM_RE})\s+({_NUM_RE})\s*\]\s*({_NUM_RE})"
 )
 _KV_RE = re.compile(r'^\s*"([^"]+)"\s+"([^"]*)"\s*$')
 
@@ -264,7 +264,8 @@ def parse_vmf_file(vmf_path: str | Path) -> VMFMap:
         elif bname == "entity":
             eprops = dict(blk["props"])
             cls = eprops.pop("classname", "unknown")
-            eid = int(eprops.pop("id", "0")) if str(eprops.get("id", "0")).isdigit() else 0
+            raw_eid = eprops.pop("id", "0")
+            eid = int(raw_eid) if raw_eid.isdigit() else 0
             solids: list[Brush] = []
             conns: list[Connection] = []
             for cname, cblk in blk["children"]:
@@ -277,14 +278,26 @@ def parse_vmf_file(vmf_path: str | Path) -> VMFMap:
                         sep = "\x1b" if "\x1b" in raw_val else ","
                         parts = raw_val.split(sep)
                         if len(parts) >= 2:
+                            delay = 0.0
+                            if len(parts) > 3 and parts[3].strip():
+                                try:
+                                    delay = float(parts[3])
+                                except ValueError:
+                                    delay = 0.0
+                            refire = -1
+                            if len(parts) > 4 and parts[4].strip():
+                                try:
+                                    refire = int(parts[4])
+                                except ValueError:
+                                    refire = -1
                             conns.append(
                                 Connection(
                                     output=out_name,
                                     target=parts[0],
                                     input_name=parts[1],
                                     param=parts[2] if len(parts) > 2 else "",
-                                    delay=float(parts[3]) if len(parts) > 3 and parts[3] else 0.0,
-                                    refire=int(parts[4]) if len(parts) > 4 and parts[4] else -1,
+                                    delay=delay,
+                                    refire=refire,
                                 )
                             )
             vmf.entities.append(
@@ -674,7 +687,7 @@ def build_preview_scene(
                 source_str = str(bsp_candidate.resolve())
             elif install is not None and (install.maps_dir / f"{source}.nav").is_file():
                 nav_path = install.maps_dir / f"{source}.nav"
-                map_name = str(source)
+                map_name = nav_path.stem
                 source_str = str(nav_path.resolve())
             else:
                 raise FileNotFoundError(
@@ -760,12 +773,12 @@ def build_preview_scene(
                 }
             )
 
-        # Build targetname -> position map for Entity I/O wires
+        # Build targetname -> position map and cache clipped brush-entity geometry for the output pass
         target_positions: dict[str, Vec3] = {}
-        ent_centers: list[Vec3] = []
+        ent_geom_cache: list[tuple[Vec3, list[dict[str, Any]], list[float] | None, list[float] | None]] = []
         unique_models: set[str] = set()
 
-        for e_idx, ent in enumerate(vmf.entities):
+        for ent in vmf.entities:
             org = _parse_vec3_str(ent.properties.get("origin"))
             ent_faces: list[dict[str, Any]] = []
             eb_mins: list[Vec3] = []
@@ -777,16 +790,18 @@ def build_preview_scene(
                     eb_mins.append(smin)
                     eb_maxs.append(smax)
 
-            bmin_e: Vec3 | None = None
-            bmax_e: Vec3 | None = None
+            bmin_list: list[float] | None = None
+            bmax_list: list[float] | None = None
             if eb_mins and eb_maxs:
                 bmin_e = (min(v[0] for v in eb_mins), min(v[1] for v in eb_mins), min(v[2] for v in eb_mins))
                 bmax_e = (max(v[0] for v in eb_maxs), max(v[1] for v in eb_maxs), max(v[2] for v in eb_maxs))
+                bmin_list = [round(bmin_e[0], 1), round(bmin_e[1], 1), round(bmin_e[2], 1)]
+                bmax_list = [round(bmax_e[0], 1), round(bmax_e[1], 1), round(bmax_e[2], 1)]
                 if org is None:
                     org = ((bmin_e[0] + bmax_e[0]) * 0.5, (bmin_e[1] + bmax_e[1]) * 0.5, (bmin_e[2] + bmax_e[2]) * 0.5)
             if org is None:
                 org = (0.0, 0.0, 0.0)
-            ent_centers.append(org)
+            ent_geom_cache.append((org, ent_faces, bmin_list, bmax_list))
 
             tname = ent.properties.get("targetname", "")
             if tname:
@@ -805,31 +820,11 @@ def build_preview_scene(
                     prop_meshes[model_key] = mesh.to_dict()
 
         for e_idx, ent in enumerate(vmf.entities):
-            org = ent_centers[e_idx]
+            org, ent_faces, bmin_list, bmax_list = ent_geom_cache[e_idx]
             cat, color = _classify_entity(ent)
             angles = _parse_vec3_str(ent.properties.get("angles")) or (0.0, 0.0, 0.0)
             model_str = ent.properties.get("model", "")
             model_key = model_str.replace("\\", "/").lstrip("/").lower() if model_str.lower().endswith(".mdl") else None
-
-            ent_faces = []
-            eb_mins = []
-            eb_maxs = []
-            for solid in ent.brushes:
-                sf, smin, smax = brush_to_faces(solid)
-                ent_faces.extend(sf)
-                if sf:
-                    eb_mins.append(smin)
-                    eb_maxs.append(smax)
-            bmin_list = (
-                [round(min(v[0] for v in eb_mins), 1), round(min(v[1] for v in eb_mins), 1), round(min(v[2] for v in eb_mins), 1)]
-                if eb_mins
-                else None
-            )
-            bmax_list = (
-                [round(max(v[0] for v in eb_maxs), 1), round(max(v[1] for v in eb_maxs), 1), round(max(v[2] for v in eb_maxs), 1)]
-                if eb_maxs
-                else None
-            )
 
             tname = ent.properties.get("targetname", "")
             ent_id = f"ent_{ent.entity_id or (e_idx + 1)}"
@@ -1091,8 +1086,18 @@ def build_preview_scene(
 
     # Collect vantage points for real 3D sightline raycasting
     vantages: list[tuple[str, Vec3]] = []
-    red_spawns = [e for e in entities_out if e["classname"] == "info_player_teamspawn" and e["properties"].get("TeamNum") == "2"]
-    blu_spawns = [e for e in entities_out if e["classname"] == "info_player_teamspawn" and e["properties"].get("TeamNum") == "3"]
+    red_spawns = [
+        e
+        for e in entities_out
+        if e["classname"] == "info_player_teamspawn"
+        and str(e["properties"].get("TeamNum", e["properties"].get("team_num", ""))) == "2"
+    ]
+    blu_spawns = [
+        e
+        for e in entities_out
+        if e["classname"] == "info_player_teamspawn"
+        and str(e["properties"].get("TeamNum", e["properties"].get("team_num", ""))) == "3"
+    ]
     if red_spawns:
         p = red_spawns[0]["origin"]
         vantages.append(("RED spawn", (p[0], p[1], p[2] + 64.0)))

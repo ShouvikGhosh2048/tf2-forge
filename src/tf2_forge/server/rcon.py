@@ -7,6 +7,7 @@ sentinel handshake and graceful handling of Source's pre-auth empty response pac
 
 from __future__ import annotations
 
+import math
 import re
 import socket
 import struct
@@ -234,8 +235,8 @@ class RCONClient:
     ) -> None:
         if port <= 0 or port > 65535:
             raise ValueError(f"Invalid RCON port: {port}")
-        if timeout <= 0:
-            raise ValueError(f"timeout must be > 0, got {timeout}")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError(f"timeout must be a finite number > 0, got {timeout}")
         self.host = host
         self.port = int(port)
         self.password = password
@@ -308,11 +309,17 @@ class RCONClient:
         if self._sock is None:
             raise RCONConnectionError("RCON client is not connected.")
         prev_timeout = self._sock.gettimeout()
-        if timeout is not None:
-            self._sock.settimeout(timeout)
+        deadline = (time.monotonic() + timeout) if timeout is not None else None
         buf = bytearray()
         try:
             while len(buf) < n:
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RCONTimeoutError(
+                            f"Timed out waiting for RCON response from {self.host}:{self.port}."
+                        )
+                    self._sock.settimeout(remaining)
                 chunk = self._sock.recv(n - len(buf))
                 if not chunk:
                     raise RCONConnectionError("RCON connection closed by remote host.")
@@ -332,11 +339,13 @@ class RCONClient:
                     pass
 
     def _read_packet(self, *, timeout: float | None = None) -> RCONPacket:
+        deadline = (time.monotonic() + timeout) if timeout is not None else None
         header = self._recv_exact(4, timeout=timeout)
         (size,) = struct.unpack("<i", header)
         if size < 10 or size > MAX_RECV_PACKET_SIZE:
             raise RCONError(f"Invalid RCON packet size {size} (must be between 10 and {MAX_RECV_PACKET_SIZE}).")
-        payload = self._recv_exact(size, timeout=timeout)
+        payload_timeout = max(0.001, deadline - time.monotonic()) if deadline is not None else None
+        payload = self._recv_exact(size, timeout=payload_timeout)
         return RCONPacket.decode(payload)
 
     def authenticate(self) -> None:
@@ -375,15 +384,28 @@ class RCONClient:
                 f"RCON command exceeds {MAX_PACKET_BODY_BYTES} bytes ({len(cmd_bytes)} bytes)."
             )
 
+        is_shutdown_cmd = command.strip().lower().split()[:1] in (["quit"], ["_restart"])
         cmd_id = self._alloc_id()
         self._send_packet(RCONPacket(cmd_id, SERVERDATA_EXECCOMMAND, cmd_bytes))
 
         if not multi_packet:
-            pkt = self._read_packet()
-            return pkt.body.decode("utf-8", errors="replace")
+            try:
+                pkt = self._read_packet()
+                return pkt.body.decode("utf-8", errors="replace")
+            except RCONConnectionError:
+                if is_shutdown_cmd:
+                    self.close()
+                    return ""
+                raise
 
         sentinel_id = self._alloc_id()
-        self._send_packet(RCONPacket(sentinel_id, SERVERDATA_RESPONSE_VALUE, b""))
+        try:
+            self._send_packet(RCONPacket(sentinel_id, SERVERDATA_RESPONSE_VALUE, b""))
+        except RCONConnectionError:
+            if is_shutdown_cmd:
+                self.close()
+                return ""
+            raise
 
         chunks: list[bytes] = []
         saw_cmd_packet = False
@@ -406,7 +428,8 @@ class RCONClient:
                 raise
             except RCONConnectionError:
                 # Commands like `quit` terminate the server immediately and close the socket.
-                if command.strip().lower().split()[:1] in (["quit"], ["_restart"]):
+                if is_shutdown_cmd:
+                    self.close()
                     break
                 raise
 

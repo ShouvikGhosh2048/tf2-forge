@@ -15,40 +15,6 @@ Build & play:
 from tf2_forge.maps import Brush, Entity, MapBuilder, VMFMap
 
 
-def _add_stepped_cliff_wall(
-    m: MapBuilder,
-    x0: float,
-    y0: float,
-    x1: float,
-    y1: float,
-    base_z: float,
-    top_z: float,
-    *,
-    recess_side: str = "none",
-    recess_depth: float = 64.0,
-    label: str,
-) -> None:
-    """Create a genuinely recessed two-tier cliff wall with a visible mid-height ledge."""
-    mid_z = base_z + (top_z - base_z) * 0.50
-    m.add_box(
-        (x0, y0, base_z),
-        (x1, y1, mid_z),
-        material="NATURE/ROCKWALL004",
-        face_materials={"top": "NATURE/DIRTGROUND_CANYON4"},
-        label=f"{label}_low",
-    )
-    hx0, hy0, hx1, hy1 = x0, y0, x1, y1
-    if recess_side == "+y":
-        hy0 = min(hy1 - 32.0, hy0 + recess_depth)
-    elif recess_side == "-y":
-        hy1 = max(hy0 + 32.0, hy1 - recess_depth)
-    elif recess_side == "+x":
-        hx0 = min(hx1 - 32.0, hx0 + recess_depth)
-    elif recess_side == "-x":
-        hx1 = max(hx0 + 32.0, hx1 - recess_depth)
-    m.add_box((hx0, hy0, mid_z), (hx1, hy1, top_z), material="NATURE/ROCKWALL006", label=f"{label}_high")
-
-
 def _add_gable_roof(
     m: MapBuilder,
     x0: float,
