@@ -372,18 +372,23 @@ class MapBuilder:
         origin: Vec3,
         *,
         yaw: float = 0.0,
+        targetname: str | None = None,
+        start_disabled: bool = False,
     ) -> Entity:
         """Add a single `info_player_teamspawn` (place Z at floor + 16 HU)."""
+        props: dict[str, str] = {
+            "origin": _fmt_vec3(origin),
+            "angles": f"0 {_fmt_num(yaw)} 0",
+            "TeamNum": TEAM_NUM[team],
+            "StartDisabled": "1" if start_disabled else "0",
+            "SpawnMode": "0",
+        }
+        if targetname:
+            props["targetname"] = targetname
         return self.vmf.add_entity(
             Entity(
                 classname="info_player_teamspawn",
-                properties={
-                    "origin": _fmt_vec3(origin),
-                    "angles": f"0 {_fmt_num(yaw)} 0",
-                    "TeamNum": TEAM_NUM[team],
-                    "StartDisabled": "0",
-                    "SpawnMode": "0",
-                },
+                properties=props,
             )
         )
 
@@ -400,25 +405,88 @@ class MapBuilder:
         wall_material: str = "BRICK/BRICKWALL001A",
         floor_material: str = "CONCRETE/CONCRETEFLOOR002",
         ceiling_material: str = "METAL/METALWALL001A",
+        door_material: str = "METAL/METALDOOR001",
         spawn_count: int = 4,
         include_resupply: bool = True,
+        include_door: bool = True,
+        start_disabled: bool = False,
+        door_start_disabled: bool | None = None,
+        name_prefix: str | None = None,
     ) -> dict[str, str]:
-        """Build an enclosed TF2 spawn room with protected entrance and resupply locker.
+        """Build an enclosed TF2 spawn room with sliding team door, visualizer, and resupply locker.
 
         `[mins, maxs]` defines the walkable interior space of the room.
-        Uses `func_respawnroom` + `func_respawnroomvisualizer` (enemy blocker, no moving door)
-        and links `func_regenerate` to a `prop_dynamic` resupply cabinet with matching `TeamNum`.
+        Includes `func_respawnroom`, `func_respawnroomvisualizer`, optional team-filtered
+        sliding `func_door` + `trigger_multiple`, `info_player_teamspawn` points sharing a
+        named targetname, and `func_regenerate` linked to a resupply locker.
+        Set `start_disabled=True` for forward/fallback spawns unlocked on CP capture.
         """
         x0, y0, z0 = mins
         x1, y1, z1 = maxs
         t = wall_thickness
         cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
         team_num = TEAM_NUM[team]
-        room_name = self._next_name(f"respawnroom_{team}")
+        room_name = name_prefix if name_prefix else self._next_name(f"respawnroom_{team}")
+        spawns_name = f"{room_name}_spawns"
+        viz_name = f"{room_name}_visualizer"
+        door_name = f"{room_name}_door" if include_door else ""
+        door_trig_name = f"{room_name}_door_trigger" if include_door else ""
+        filter_name = f"{room_name}_filter" if include_door else ""
+        dis_str = "1" if start_disabled else "0"
+        door_dis_str = "1" if (start_disabled if door_start_disabled is None else door_start_disabled) else "0"
 
         # Floor & ceiling of spawn room
         self.add_box((x0 - t, y0 - t, z0 - t), (x1 + t, y1 + t, z0), floor_material, label=f"{room_name}_floor")
         self.add_box((x0 - t, y0 - t, z1), (x1 + t, y1 + t, z1 + t), ceiling_material, label=f"{room_name}_ceiling")
+
+        def _add_spawn_door(
+            d_mins: Vec3,
+            d_maxs: Vec3,
+            trig_mins: Vec3,
+            trig_maxs: Vec3,
+            center: Vec3,
+        ) -> None:
+            self.vmf.add_entity(
+                Entity(
+                    classname="filter_activator_tfteam",
+                    properties={
+                        "targetname": filter_name,
+                        "origin": _fmt_vec3(center),
+                        "TeamNum": team_num,
+                        "Negated": "0",
+                    },
+                )
+            )
+            self.vmf.add_entity(
+                Entity(
+                    classname="func_door",
+                    properties={
+                        "targetname": door_name,
+                        "movedir": "-90 0 0",
+                        "speed": "500",
+                        "wait": "-1",
+                        "lip": "8",
+                        "dmg": "0",
+                        "forceclosed": "0",
+                        "spawnflags": "32",
+                    },
+                    brushes=[Brush.box(d_mins, d_maxs, material=door_material, label=door_name)],
+                )
+            )
+            trig = Entity(
+                classname="trigger_multiple",
+                properties={
+                    "targetname": door_trig_name,
+                    "filtername": filter_name,
+                    "wait": "0",
+                    "spawnflags": "1",
+                    "StartDisabled": door_dis_str,
+                },
+                brushes=[Brush.box(trig_mins, trig_maxs, material="TOOLS/TOOLSTRIGGER", label=door_trig_name)],
+            )
+            trig.add_connection("OnStartTouch", door_name, "Open")
+            trig.add_connection("OnEndTouchAll", door_name, "Close")
+            self.vmf.add_entity(trig)
 
         # 4 surrounding walls, leaving a doorway opening on `exit_face`
         def _build_exit_wall_x(wx0: float, wx1: float, outward_face: str) -> None:
@@ -437,12 +505,13 @@ class MapBuilder:
                 Entity(
                     classname="func_respawnroomvisualizer",
                     properties={
+                        "targetname": viz_name,
                         "origin": _fmt_vec3(((wx0 + wx1) * 0.5, cy, (z0 + ez1) * 0.5)),
                         "respawnroomname": room_name,
                         "Solidity": "1",
                         "solid_to_enemies": "1",
                         "vrad_brush_cast_shadows": "0",
-                        "StartDisabled": "0",
+                        "StartDisabled": dis_str,
                         "spawnflags": "2",
                     },
                     brushes=[
@@ -455,6 +524,15 @@ class MapBuilder:
                     ],
                 )
             )
+            if include_door:
+                mx = (wx0 + wx1) * 0.5
+                _add_spawn_door(
+                    (mx - 4.0, ey0, z0),
+                    (mx + 4.0, ey1, ez1),
+                    (wx0 - 96.0, ey0 - 16.0, z0),
+                    (wx1 + 96.0, ey1 + 16.0, ez1),
+                    (mx, cy, (z0 + ez1) * 0.5),
+                )
 
         def _build_exit_wall_y(wy0: float, wy1: float, outward_face: str) -> None:
             ex0 = max(x0, cx - exit_width * 0.5)
@@ -471,12 +549,13 @@ class MapBuilder:
                 Entity(
                     classname="func_respawnroomvisualizer",
                     properties={
+                        "targetname": viz_name,
                         "origin": _fmt_vec3((cx, (wy0 + wy1) * 0.5, (z0 + ez1) * 0.5)),
                         "respawnroomname": room_name,
                         "Solidity": "1",
                         "solid_to_enemies": "1",
                         "vrad_brush_cast_shadows": "0",
-                        "StartDisabled": "0",
+                        "StartDisabled": dis_str,
                         "spawnflags": "2",
                     },
                     brushes=[
@@ -489,6 +568,15 @@ class MapBuilder:
                     ],
                 )
             )
+            if include_door:
+                my = (wy0 + wy1) * 0.5
+                _add_spawn_door(
+                    (ex0, my - 4.0, z0),
+                    (ex1, my + 4.0, ez1),
+                    (ex0 - 16.0, wy0 - 96.0, z0),
+                    (ex1 + 16.0, wy1 + 96.0, ez1),
+                    (cx, my, (z0 + ez1) * 0.5),
+                )
 
         if exit_face == "+x":
             self.add_box((x0 - t, y0 - t, z0), (x0, y1 + t, z1), wall_material)
@@ -524,7 +612,7 @@ class MapBuilder:
                 properties={
                     "targetname": room_name,
                     "TeamNum": team_num,
-                    "StartDisabled": "0",
+                    "StartDisabled": dis_str,
                 },
                 brushes=[Brush.box(mins, maxs, material="TOOLS/TOOLSTRIGGER")],
             )
@@ -533,36 +621,62 @@ class MapBuilder:
         # Interior ceiling light
         self.add_light((cx, cy, z1 - 24.0), color="255 245 225 250")
 
-        # Team spawn points spaced cleanly inside the room and aligned with the exit opening
+        # Team spawn points spaced cleanly inside the room (supports 1-2 rows for up to 16 spawns)
         count = max(1, spawn_count)
         if exit_face in ("+x", "-x"):
-            spawn_x = x0 + 64.0 if exit_face == "+x" else x1 - 64.0
+            row_xs = [x0 + 64.0, x0 + 136.0] if exit_face == "+x" else [x1 - 64.0, x1 - 136.0]
+            if x1 - x0 < 224.0 or count <= 6:
+                row_xs = [row_xs[0]]
             ey0 = max(y0, cy - exit_width * 0.5)
             ey1 = min(y1, cy + exit_width * 0.5)
             lo = max(y0 + 64.0, ey0 + 48.0)
             hi = min(y1 - 64.0, ey1 - 48.0)
             if hi < lo:
                 lo = hi = min(max(cy, y0 + 64.0), y1 - 64.0)
+            per_row = (count + len(row_xs) - 1) // len(row_xs)
             for i in range(count):
-                frac = 0.5 if count == 1 else i / (count - 1)
+                r_idx = i // per_row
+                c_idx = i % per_row
+                row_n = min(per_row, count - r_idx * per_row)
+                frac = 0.5 if row_n == 1 else c_idx / (row_n - 1)
                 sy = lo + frac * (hi - lo)
-                self.add_team_spawn(team, (spawn_x, sy, z0 + 16.0), yaw=facing_yaw)
+                self.add_team_spawn(
+                    team,
+                    (row_xs[min(r_idx, len(row_xs) - 1)], sy, z0 + 16.0),
+                    yaw=facing_yaw,
+                    targetname=spawns_name,
+                    start_disabled=start_disabled,
+                )
         else:
-            spawn_y = y0 + 64.0 if exit_face == "+y" else y1 - 64.0
+            row_ys = [y0 + 64.0, y0 + 136.0] if exit_face == "+y" else [y1 - 64.0, y1 - 136.0]
+            if y1 - y0 < 224.0 or count <= 6:
+                row_ys = [row_ys[0]]
             ex0 = max(x0, cx - exit_width * 0.5)
             ex1 = min(x1, cx + exit_width * 0.5)
             lo = max(x0 + 64.0, ex0 + 48.0)
             hi = min(x1 - 64.0, ex1 - 48.0)
             if hi < lo:
                 lo = hi = min(max(cx, x0 + 64.0), x1 - 64.0)
+            per_row = (count + len(row_ys) - 1) // len(row_ys)
             for i in range(count):
-                frac = 0.5 if count == 1 else i / (count - 1)
+                r_idx = i // per_row
+                c_idx = i % per_row
+                row_n = min(per_row, count - r_idx * per_row)
+                frac = 0.5 if row_n == 1 else c_idx / (row_n - 1)
                 sx = lo + frac * (hi - lo)
-                self.add_team_spawn(team, (sx, spawn_y, z0 + 16.0), yaw=facing_yaw)
+                self.add_team_spawn(
+                    team,
+                    (sx, row_ys[min(r_idx, len(row_ys) - 1)], z0 + 16.0),
+                    yaw=facing_yaw,
+                    targetname=spawns_name,
+                    start_disabled=start_disabled,
+                )
 
         locker_name = ""
+        regen_name = ""
         if include_resupply:
             locker_name = self._next_name(f"prop_resupply_{team}")
+            regen_name = f"{room_name}_resupply"
             # Place locker against a side wall away from spawn points & doorway
             if exit_face in ("+x", "-x"):
                 lx, ly, lyaw = cx, y1 - 20.0, 270.0
@@ -590,6 +704,7 @@ class MapBuilder:
                 Entity(
                     classname="func_regenerate",
                     properties={
+                        "targetname": regen_name,
                         "TeamNum": team_num,
                         "associatedmodel": locker_name,
                         "StartDisabled": "0",
@@ -598,7 +713,15 @@ class MapBuilder:
                 )
             )
 
-        return {"respawnroom": room_name, "resupply_model": locker_name}
+        return {
+            "respawnroom": room_name,
+            "spawns": spawns_name,
+            "visualizer": viz_name,
+            "door": door_name,
+            "door_trigger": door_trig_name,
+            "resupply": regen_name,
+            "resupply_model": locker_name,
+        }
 
     # ------------------------------------------------------------------
     # TF2 KOTH Prefab (Modeled directly on Valve's koth_viaduct)
@@ -1076,6 +1199,51 @@ class MapBuilder:
             if draw_railbed:
                 self.add_track_railbed([(fx0, fy0, z0), (x0, y0, z0)], material=railbed_material)
 
+        if cart_style == "lilchewchew":
+            rollback_stop = Entity(
+                classname="logic_relay",
+                properties={
+                    "targetname": "pl_rollback_stop",
+                    "origin": _fmt_vec3((logic_origin[0] + 32.0, logic_origin[1], logic_origin[2])),
+                    "StartDisabled": "0",
+                },
+            )
+            rollback_stop.add_connection("OnTrigger", train_name, "SetSpeedDirAccel", "0")
+            rollback_stop.add_connection("OnTrigger", flatbed_name, "SetSpeedDirAccel", "0")
+            rollback_stop.add_connection("OnTrigger", "pl_chewchew_body", "SetAnimation", "idle")
+            rollback_stop.add_connection("OnTrigger", "pl_chewchew_wheels", "SetAnimation", "idle")
+            rollback_stop.add_connection("OnTrigger", "pl_spark_left", "StopSpark")
+            rollback_stop.add_connection("OnTrigger", "pl_spark_right", "StopSpark")
+            self.vmf.add_entity(rollback_stop)
+
+        def _add_rollback_guard(node_ent: Entity, guard_idx: int, *, initially_armed: bool) -> None:
+            filt_name = f"pl_cp_{guard_idx}_train_filter"
+            guard_name = f"pl_cp_{guard_idx}_guard"
+            filt = Entity(
+                classname="filter_activator_name",
+                properties={
+                    "targetname": filt_name,
+                    "origin": _fmt_vec3((logic_origin[0] + 64.0, logic_origin[1] + guard_idx * 16.0, logic_origin[2])),
+                    "filtername": train_name,
+                    "Negated": "0",
+                },
+            )
+            filt.add_connection("OnPass", guard_name, "Test")
+            self.vmf.add_entity(filt)
+
+            branch = Entity(
+                classname="logic_branch",
+                properties={
+                    "targetname": guard_name,
+                    "origin": _fmt_vec3((logic_origin[0] + 96.0, logic_origin[1] + guard_idx * 16.0, logic_origin[2])),
+                    "InitialValue": "1" if initially_armed else "0",
+                },
+            )
+            branch.add_connection("OnFalse", guard_name, "SetValue", "1")
+            branch.add_connection("OnTrue", "pl_rollback_stop", "Trigger")
+            self.vmf.add_entity(branch)
+            node_ent.add_connection("OnPass", filt_name, "TestActivator")
+
         for i, (px, py, pz) in enumerate(path_points):
             props: dict[str, str] = {
                 "targetname": path_names[i],
@@ -1089,6 +1257,9 @@ class MapBuilder:
                 props["target"] = path_names[i + 1]
             node = Entity(classname="path_track", properties=props)
 
+            if i == 0 and cart_style == "lilchewchew":
+                _add_rollback_guard(node, 0, initially_armed=True)
+
             if i in cp_by_node_idx:
                 cp_ordinal, cp_name, cp_model_name, _ = cp_by_node_idx[i]
                 is_final = cp_ordinal == len(checkpoints)
@@ -1097,6 +1268,8 @@ class MapBuilder:
                 if i > 0 and cart_style != "lilchewchew":
                     node.add_connection("OnPass", path_names[i - 1], "DisablePath", refire=1)
                 if not is_final:
+                    if cart_style == "lilchewchew":
+                        _add_rollback_guard(node, cp_ordinal, initially_armed=False)
                     if time_bonus_per_cap > 0:
                         node.add_connection("OnPass", timer_name, "AddTime", str(time_bonus_per_cap), refire=1)
                 else:
@@ -1156,7 +1329,7 @@ class MapBuilder:
                     (fx0 - 100.0, fy0 - 62.0, z0 + 24.0),
                     (fx0 + 100.0, fy0 + 62.0, z0 + 38.0),
                     material="METAL/IBEAM001",
-                    face_materials={"top": "CONCRETE/CONCRETEFLOOR002"},
+                    face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
                     label="flatbed_deck",
                 ),
                 Brush.box(

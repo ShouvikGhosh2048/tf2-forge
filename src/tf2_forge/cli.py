@@ -20,6 +20,7 @@ from tf2_forge.maps.validate import (
     validate_vmf_assets,
     validate_vmf_structure,
 )
+from tf2_forge.preview import build_preview_scene, export_standalone_html, run_preview_server
 from tf2_forge.server.capture import (
     capture_current,
     capture_flythrough_video,
@@ -1381,6 +1382,79 @@ def cmd_player_test_spawn(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# `preview` 2D/3D web map & nav-mesh previewer (`#12`)
+# ---------------------------------------------------------------------------
+
+
+def cmd_preview(args: argparse.Namespace) -> int:
+    install: TF2Install | None = None
+    catalog: AssetCatalog | None = None
+    try:
+        install = find_tf2_install(args.tf2_dir)
+        if not args.no_assets:
+            catalog = AssetCatalog.from_install(
+                install,
+                include_hl2=not args.no_hl2,
+                include_custom=not args.no_custom,
+            )
+    except FileNotFoundError:
+        install = None
+
+    if args.export or args.json:
+        scene = build_preview_scene(
+            args.target,
+            nav_path=args.nav,
+            install=install,
+            catalog=catalog,
+            include_prop_meshes=not args.no_meshes,
+            sightline_warn_hu=args.sightline_warn,
+        )
+        exported_path: Path | None = None
+        if args.export:
+            exported_path = export_standalone_html(scene, args.export)
+
+        if args.json:
+            payload: dict[str, object] = {
+                "ok": True,
+                "map_name": scene.map_name,
+                "source_path": scene.source_path,
+                "exported_html": str(exported_path) if exported_path else None,
+                "bounds": {
+                    "min": [round(v, 1) for v in scene.bounds_min],
+                    "max": [round(v, 1) for v in scene.bounds_max],
+                },
+                "stats": scene.stats,
+                "sightlines": scene.sightlines,
+                "diagnostics": scene.diagnostics,
+            }
+            print(json.dumps(payload, indent=2))
+            return 0
+
+        assert exported_path is not None
+        print(f"[OK] Exported standalone 2D/3D preview -> {exported_path}")
+        print(
+            f"     brushes={scene.stats['world_brush_count']}  props={scene.stats['prop_count']} "
+            f"({scene.stats['prop_meshes_loaded']} 3D meshes)  nav={scene.stats['nav_area_count']} "
+            f"(snags={scene.stats['nav_snag_count']})  sightlines={scene.stats['sightline_count']} "
+            f"(warnings={scene.stats['sightline_warnings']})"
+        )
+        return 0
+
+    run_preview_server(
+        args.target,
+        nav_path=args.nav,
+        install=install,
+        catalog=catalog,
+        host=args.host,
+        port=args.port,
+        open_browser=not args.no_open,
+        include_prop_meshes=not args.no_meshes,
+        sightline_warn_hu=args.sightline_warn,
+    )
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Parser & Entry Point
 # ---------------------------------------------------------------------------
 
@@ -1835,6 +1909,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_pspawn.add_argument("--min-distance", type=float, default=180.0, help="Minimum horizontal travel in HU to pass (default: 180).")
     p_pspawn.add_argument("--json", action="store_true", help="Output as JSON.")
     p_pspawn.set_defaults(func=cmd_player_test_spawn)
+
+    # `tf2-forge preview [target]`
+    p_prev = subparsers.add_parser(
+        "preview",
+        help="Launch the 2D/3D WebGL Map, Nav-Mesh, Sightline & Asset Previewer (#12).",
+    )
+    p_prev.add_argument(
+        "target",
+        nargs="?",
+        default=None,
+        help="Python map script (.py), .vmf file, .nav file, or installed map name.",
+    )
+    p_prev.add_argument("--nav", default=None, help="Explicit .nav mesh path (auto-detected from tf/maps/ if omitted).")
+    p_prev.add_argument("--export", default=None, help="Export a self-contained offline HTML snapshot instead of starting a server.")
+    p_prev.add_argument("--host", default="127.0.0.1", help="Local bind host (default: 127.0.0.1).")
+    p_prev.add_argument("--port", type=int, default=8765, help="Local HTTP port (default: 8765; 0 = ephemeral).")
+    p_prev.add_argument("--no-open", action="store_true", help="Start server without auto-opening a browser tab.")
+    p_prev.add_argument("--no-assets", action="store_true", help="Skip loading the full TF2 VPK asset catalog for faster startup.")
+    p_prev.add_argument("--no-meshes", action="store_true", help="Use bounding boxes only without extracting .vvd/.vtx 3D prop meshes.")
+    p_prev.add_argument("--sightline-warn", type=float, default=1400.0, help="Sightline warning threshold in HU (default: 1400).")
+    p_prev.add_argument("--json", action="store_true", help="Output structured scene/nav/sightline telemetry as JSON.")
+    p_prev.set_defaults(func=cmd_preview)
 
     return parser
 

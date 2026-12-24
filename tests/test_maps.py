@@ -262,22 +262,37 @@ class TestVMFGeometryAndValidation(unittest.TestCase):
         self.assertIn('"linked_pathtrack_5" "pl_path_10"', text)
         self.assertIn('"team_previouspoint_3_0" "pl_cp_4"', text)
         self.assertIn('"OnCapTeam2" "pl_cap_area,SetControlPoint,pl_cp_2,0.05,-1"', text)
+        # Articulated Lil' Chew Chew rollback guards stop both cars at start & every capped CP
+        self.assertIn('"targetname" "pl_rollback_stop"', text)
+        self.assertIn('"targetname" "pl_cp_0_guard"', text)
+        self.assertIn('"targetname" "pl_cp_4_guard"', text)
+        self.assertIn('"targetname" "pl_cp_4_train_filter"', text)
 
         # Broken watcher link is caught statically
         vmf.add_entity(Entity(classname="team_train_watcher", properties={"train": "missing_train", "start_node": "x", "goal_node": "y"}))
         codes = {d.code for d in validate_vmf_structure(vmf)}
         self.assertIn("TF2_BROKEN_PAYLOAD_LINK", codes)
 
-        # Spawn room aligns spawn points within narrow exit openings so players face the door
+        # Spawn room aligns spawn points within narrow exit openings, adds sliding team door, and respects start_disabled
         m_narrow = MapBuilder()
         m_narrow.add_skybox_shell((-512, -512, 0), (512, 512, 512))
         m_narrow.add_sun()
-        m_narrow.add_spawn_room("blu", (-448, -256, 0), (-192, 256, 192), exit_face="+x", exit_width=192, spawn_count=4)
+        room_info = m_narrow.add_spawn_room(
+            "blu", (-448, -256, 0), (-192, 256, 192),
+            exit_face="+x", exit_width=192, spawn_count=4,
+            include_door=True, start_disabled=True, name_prefix="blu_fwd_test",
+        )
         vmf_narrow = m_narrow.build()
         spawn_ys = [float(e.properties["origin"].split()[1]) for e in vmf_narrow.entities if e.classname == "info_player_teamspawn"]
         self.assertEqual(len(spawn_ys), 4)
         self.assertGreaterEqual(min(spawn_ys), -48.0)
         self.assertLessEqual(max(spawn_ys), 48.0)
+        self.assertEqual(room_info["spawns"], "blu_fwd_test_spawns")
+        self.assertEqual(room_info["door"], "blu_fwd_test_door")
+        narrow_text = vmf_narrow.to_vmf_text()
+        self.assertIn('"classname" "func_door"', narrow_text)
+        self.assertIn('"classname" "filter_activator_tfteam"', narrow_text)
+        self.assertIn('"targetname" "blu_fwd_test_door_trigger"', narrow_text)
 
         # Spawn point embedded inside a solid world brush is caught statically
         m_stuck = MapBuilder()

@@ -133,3 +133,20 @@ tf2-forge player join blu --class scout
 tf2-forge player move forward --duration 2.0 --yaw 0 --json
 tf2-forge player walk --to -1400 -1600 0 --to -1100 -1600 0 --json
 ```
+
+## 2D/3D Web Map & Nav-Mesh Previewer (`#12`)
+
+Inspect `.py` map scripts, `.vmf` layouts, compiled Valve `.bsp` maps (including terrain displacements and `sprp` static props), real TF2 `.nav` meshes (including VPK-packed `.nav` files with bot snag-risk flags), real `.vvd`/`.dx90.vtx` 3D prop meshes, Pointer-Lock Fly Cam (`400 HU/s` Scout speed), 3D surface-snapped Ghost Pins & persistent Agent Iteration Pins (`build/preview/<map>.notes.json`), and live file-watch auto-reload:
+
+```powershell
+# Launch live 127.0.0.1 WebGL 2D/3D studio (auto-loads matching .nav from tf/maps/ or VPK)
+tf2-forge preview maps/pl_frontier_odyssey.py
+tf2-forge preview pl_upward
+
+# Export a 100% self-contained offline HTML snapshot (no server needed)
+tf2-forge preview pl_upward --export build/preview/pl_upward.html
+tf2-forge preview maps/koth_forge_arena.py --export build/preview/koth_forge_arena.html
+
+# Dump structured scene / nav snag telemetry as JSON
+tf2-forge preview maps/pl_frontier_odyssey.py --json
+```

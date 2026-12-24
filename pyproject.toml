@@ -15,3 +15,6 @@ tf2-forge = "tf2_forge.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+tf2_forge = ["preview/*.html"]

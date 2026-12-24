@@ -35,7 +35,7 @@ A unified sandbox and creator toolkit for experimenting with **Team Fortress 2**
 | 9 | **Custom 3D Objects / Props** | Base TF2 | `[ ] Planned` | Procedurally generate `.smd` meshes + collision hulls + `.qc` + textures, compile to `.mdl` via `studiomdl.exe`, and pack into maps via `bspzip.exe`. |
 | 10 | **Custom Gamemode Engine** | Base TF2 | `[ ] Planned` | Build custom VScript gamemodes: Zombie Survival, Boss Fight (VSH-style), Gun Game, Pyro Dodgeball, Tower Defense, Parkour/Jump Timer, Prop Hunt. |
 | 11 | **Procedural / Seed-Based Map Generator** | Base TF2 | `[ ] Planned` | Generate balanced symmetrical Arena / KOTH / MGE / Jump maps from a seed or JSON blueprint and compile in one command. |
-| 12 | **2D/3D Web Map & Nav-Mesh Previewer** | Tooling | `[ ] Planned` | Local browser UI to inspect `.vmf` layouts, sightlines, entity I/O connections, and `.nav` meshes before compiling. |
+| 12 | **2D/3D Web Map & Nav-Mesh Previewer** | Tooling | `[x] Done` | Local WebGL Z-buffered 3D / Fly Cam (Pointer Lock, Scout speed) & 2D studio (`tf2-forge preview`) for `.py`, `.vmf`, and compiled `.bsp` maps (world faces, terrain displacements, `sprp` static props), full TF2 v16.2 `.nav` binary parser (disk + VPK) with bot snag flags, `.vvd`/`.dx90.vtx` 3D prop meshes, exact 3D surface-snapped picking & Ghost Pin placement, file-watch auto-reload, persistent Agent Pins (`build/preview/<map>.notes.json`), and standalone HTML export. |
 | 13 | **Automated Map Playtesting & Demo Analytics** | Tooling | `[ ] Planned` | Run bot-vs-bot matches, parse live logs / `.dem` replays, and plot kill heatmaps, RED vs BLU win rates, choke-point stats, and weapon balance. |
 
 ---

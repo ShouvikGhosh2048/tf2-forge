@@ -1,0 +1,3258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>tf2-forge · 2D/3D Map &amp; Nav Studio</title>
+<style>
+  :root {
+    --stone-rail: #f4f5f2;
+    --stone-well: #e7eae4;
+    --stone-hover: #dde1da;
+    --ink: #1a222a;
+    --ink-muted: #52606d;
+    --rule: #d3d7d0;
+    --viewport-bg: #18212a;
+    --accent: #24577a;
+    --red: #c44536;
+    --blu: #3b77a3;
+    --gold: #c98a2c;
+    --sage: #258a5f;
+    --danger: #c73636;
+    --pin: #0284c7;
+    --font-ui: "Bahnschrift", "DIN Alternate", "Segoe UI", -apple-system, sans-serif;
+    --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--stone-rail);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    display: grid;
+    grid-template-rows: 46px minmax(0, 1fr) 28px;
+    grid-template-columns: 264px minmax(0, 1fr) 312px;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Top Header */
+  .topbar {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 12px;
+    background: var(--stone-rail);
+    border-bottom: 1px solid var(--rule);
+    user-select: none;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-name {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .brand-sub {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .seg {
+    display: inline-flex;
+    background: var(--stone-well);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button, .tbtn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: 3px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .seg button:hover, .tbtn:hover { background: var(--stone-hover); }
+  .seg button.active {
+    background: #ffffff;
+    border-color: var(--rule);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .tbtn {
+    background: #ffffff;
+    border-color: var(--rule);
+  }
+  .tbtn.team-red { border-bottom: 2px solid var(--red); }
+  .tbtn.team-blu { border-bottom: 2px solid var(--blu); }
+  .tbtn.pin-active {
+    background: var(--pin);
+    border-color: var(--pin);
+    color: #ffffff;
+  }
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+    padding: 3px 8px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: var(--stone-well);
+  }
+  .live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--sage);
+  }
+  .live-dot.offline { background: var(--ink-muted); }
+
+  /* Side Rails */
+  .rail {
+    background: var(--stone-rail);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .rail-left { border-right: 1px solid var(--rule); }
+  .rail-right { border-left: 1px solid var(--rule); }
+
+  .rail-header {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--stone-well);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .rail-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--rule);
+    background: var(--stone-well);
+    flex-shrink: 0;
+  }
+  .rail-tabs button {
+    flex: 1;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--ink-muted);
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 8px 6px;
+    cursor: pointer;
+    transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+  }
+  .rail-tabs button:hover { color: var(--ink); }
+  .rail-tabs button.active {
+    background: var(--stone-rail);
+    color: var(--ink);
+    border-bottom-color: var(--accent);
+  }
+  .tab-count {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+    margin-left: 4px;
+  }
+
+  .rail-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 12px;
+    min-height: 0;
+  }
+  .section {
+    padding-bottom: 11px;
+    margin-bottom: 11px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .section:last-child { border-bottom: none; margin-bottom: 0; }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 7px;
+  }
+  .sec-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .link-btn {
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 0;
+  }
+  .link-btn:hover { text-decoration: underline; }
+
+  /* Layer Rows */
+  .layer-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4.5px 4px;
+    border-radius: 3px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .layer-row:hover { background: var(--stone-well); }
+  .layer-row input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--ink);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+  .layer-name { flex: 1; font-size: 12.5px; color: var(--ink); }
+  .layer-count {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-muted);
+  }
+
+  /* Legend & Key-Value Tables */
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .legend-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2.5px 0;
+    font-size: 12px;
+  }
+  .legend-left { display: flex; align-items: center; gap: 7px; }
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    padding: 3.5px 0;
+    border-bottom: 1px solid rgba(211, 215, 208, 0.55);
+    font-size: 12.5px;
+  }
+  .kv-row:last-child { border-bottom: none; }
+  .kv-k { color: var(--ink-muted); flex-shrink: 0; }
+  .kv-v {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink);
+    text-align: right;
+    word-break: break-word;
+  }
+
+  .btn-row {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 7px;
+  }
+  .btn {
+    border: 1px solid var(--rule);
+    background: #ffffff;
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 9px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .btn:hover { background: var(--stone-well); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  .btn.primary:hover { background: #1d4663; }
+
+  /* Viewport */
+  .viewport-wrap {
+    position: relative;
+    background: var(--viewport-bg);
+    overflow: hidden;
+    min-width: 0;
+    min-height: 0;
+  }
+  #glCanvas, #hudCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #hudCanvas { pointer-events: auto; cursor: grab; }
+  #hudCanvas.dragging { cursor: grabbing; }
+  #hudCanvas.pin-cursor { cursor: crosshair; }
+
+  .vp-banner {
+    position: absolute;
+    top: 10px;
+    left: 12px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    pointer-events: none;
+  }
+  .vp-chip {
+    background: rgba(24, 33, 42, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    color: #e2e8f0;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 4px 9px;
+    border-radius: 3px;
+  }
+  .vp-chip.pin-mode {
+    border-color: #38bdf8;
+    color: #bae6fd;
+  }
+  .vp-hover {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    background: rgba(24, 33, 42, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    color: #e2e8f0;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 5px 10px;
+    border-radius: 3px;
+    pointer-events: none;
+    max-width: 520px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .toast {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: #1a222a;
+    color: #f8fafc;
+    border: 1px solid #38bdf8;
+    font-family: var(--font-ui);
+    font-size: 12px;
+    padding: 6px 11px;
+    border-radius: 3px;
+    opacity: 0;
+    transform: translateY(-4px);
+    pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* Pin Composer */
+  .pin-form {
+    background: var(--stone-well);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 8px;
+    margin-bottom: 10px;
+  }
+  .pin-form textarea {
+    width: 100%;
+    min-height: 58px;
+    resize: vertical;
+    padding: 6px 7px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    background: #ffffff;
+    color: var(--ink);
+    margin: 5px 0;
+  }
+  .pin-card {
+    padding: 7px 8px;
+    border-left: 3px solid var(--pin);
+    border-bottom: 1px solid var(--rule);
+    background: #ffffff;
+    margin-bottom: 6px;
+  }
+  .pin-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 3px;
+  }
+  .pin-text { font-size: 12.5px; color: var(--ink); margin-bottom: 4px; }
+  .pin-meta { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); }
+
+  /* Footer Telemetry */
+  .statusbar {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 0 12px;
+    background: var(--stone-well);
+    border-top: 1px solid var(--rule);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-muted);
+    user-select: none;
+    overflow: hidden;
+  }
+  .status-group { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+  .status-strong { color: var(--ink); font-weight: 600; }
+
+  .empty-note {
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    padding: 6px 0;
+  }
+  .code-box {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    background: var(--stone-well);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 6px 8px;
+    color: var(--ink);
+    word-break: break-all;
+    margin-top: 6px;
+  }
+  .hidden { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Header -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name" id="mapTitle">tf2-forge preview</span>
+      <span class="brand-sub" id="mapSubtitle">Hammer units, Z-up</span>
+    </div>
+
+    <div class="toolbar-group">
+      <div class="seg" role="group" aria-label="Camera Mode">
+        <button id="btnModeFly" class="active" title="3D Fly Camera — WASD + Click capture (F)">Fly</button>
+        <button id="btnMode2d" title="2D Top-Down Orthographic (P)">2D Top</button>
+      </div>
+
+      <div class="seg" role="group" aria-label="Surface Shading">
+        <button id="btnRenderShaded" class="active" title="Architectural shaded colors (T)">Shaded</button>
+        <button id="btnRenderTex" title="Actual in-game TF2 textures — metal, wood, brick, props (T)">Textured</button>
+      </div>
+
+      <div id="presetButtons" class="toolbar-group"></div>
+
+      <button id="btnPinMode" class="tbtn" title="Drop Agent Pin on map (N)">Pin mode</button>
+
+      <div class="live-pill" id="livePill" title="Live file-watch status">
+        <span class="live-dot" id="liveDot"></span>
+        <span id="liveLabel">Live</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Left Rail: Layers -->
+  <aside class="rail rail-left">
+    <div class="rail-header">
+      <span>Layers</span>
+      <button id="btnToggleOverlays" class="link-btn">Show overlays</button>
+    </div>
+
+    <div class="rail-body">
+      <div class="section">
+        <div id="layerList"></div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head"><span class="sec-title">Nav attribute key</span></div>
+        <div class="legend-row"><span class="legend-left"><span class="swatch" style="background:#c44536"></span>RED spawn</span><span class="mono" style="font-size:11px;color:var(--ink-muted)">RED_SPAWN</span></div>
+        <div class="legend-row"><span class="legend-left"><span class="swatch" style="background:#3b77a3"></span>BLU spawn</span><span class="mono" style="font-size:11px;color:var(--ink-muted)">BLU_SPAWN</span></div>
+        <div class="legend-row"><span class="legend-left"><span class="swatch" style="background:#d99326"></span>Control point</span><span class="mono" style="font-size:11px;color:var(--ink-muted)">CONTROL_POINT</span></div>
+        <div class="legend-row"><span class="legend-left"><span class="swatch" style="background:#2ea873"></span>Walkable mesh</span><span class="mono" style="font-size:11px;color:var(--ink-muted)">NAV_AREA</span></div>
+        <div class="legend-row"><span class="legend-left"><span class="swatch" style="background:#e05252"></span>Bot snag risk</span><span class="mono" style="font-size:11px;color:var(--ink-muted)">STUCK_RISK</span></div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head"><span class="sec-title">Navigation</span></div>
+        <div class="kv-row"><span class="kv-k">Fly look</span><span class="kv-v">Click · Esc/RMB</span></div>
+        <div class="kv-row"><span class="kv-k">Fly move</span><span class="kv-v">WASD · Q/E · Shift</span></div>
+        <div class="kv-row"><span class="kv-k">Fly speed</span><span class="kv-v">Scroll wheel</span></div>
+        <div class="kv-row"><span class="kv-k">2D Top (P)</span><span class="kv-v">Drag · Scroll zoom</span></div>
+        <div class="kv-row"><span class="kv-k">Textures (T)</span><span class="kv-v">Shaded / Textured</span></div>
+        <div class="kv-row"><span class="kv-k">1–5 / P / N</span><span class="kv-v">Cam / 2D / Pin</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Center 3D/2D Viewport -->
+  <main class="viewport-wrap" id="viewportWrap">
+    <canvas id="glCanvas"></canvas>
+    <canvas id="hudCanvas"></canvas>
+    <div class="vp-banner">
+      <div class="vp-chip hidden" id="flyChip">Fly cam · Click viewport to capture mouse · WASD move · Q/E vertical</div>
+      <div class="vp-chip pin-mode hidden" id="pinModeChip">Pin mode: hover surface to preview ghost pin, click to place</div>
+    </div>
+    <div class="vp-hover hidden" id="hoverPill"></div>
+    <div class="toast" id="toast"></div>
+  </main>
+
+  <!-- Right Rail: Inspect | Pins -->
+  <aside class="rail rail-right">
+    <div class="rail-tabs">
+      <button id="tabRightInspect" class="active">Inspect</button>
+      <button id="tabRightPins">Pins<span class="tab-count" id="pinsBadge"></span></button>
+    </div>
+
+    <div id="paneRightInspect" class="rail-body"></div>
+    <div id="paneRightPins" class="rail-body hidden"></div>
+  </aside>
+
+  <!-- Bottom Telemetry Status Bar -->
+  <footer class="statusbar">
+    <div class="status-group">
+      <span>Cursor <span class="status-strong" id="stCursor">0, 0, 0 HU</span></span>
+      <span>Camera <span class="status-strong" id="stCam">Fly</span></span>
+    </div>
+    <div class="status-group">
+      <span id="stCounts">0 brushes · 0 entities · 0 nav</span>
+      <span id="stSelected">Selected: None</span>
+      <span id="stFps">60 fps</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+const BOOT = __TF2_FORGE_BOOT__;
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const state = {
+  scene: null,
+  version: 0,
+  notesPath: "",
+  pins: [],
+  mode: "fly", // "fly" | "2d"
+  renderMode: "shaded", // "shaded" | "textured"
+  pinMode: false,
+  ghostPinPos: null,     // live surface-snapped hover preview while in Pin mode
+  pendingPinPos: null,   // locked ghost pin while composing a new pin note
+  pendingPinContext: "",
+  pendingPinCamera: null,
+  layers: {
+    brushes: true,
+    skybox: false,
+    props: true,
+    spawns: false,
+    triggers: false,
+    track: false,
+    nav: false,
+    pins: true,
+  },
+  cam: {
+    target: [0, 0, 64],
+    dist: 1800,
+    yaw: -48,
+    pitch: 36,
+    flyPos: [0, -800, 320],
+    flyYaw: 90,
+    flyPitch: -20,
+    flySpeed: 400,
+    anim: null,
+  },
+  selected: null, // { type, id, data, label }
+  hovered: null,
+  cursorWorld: [0, 0, 0],
+  fps: 60,
+  frameCount: 0,
+  fpsTime: performance.now(),
+  cameraInitialized: false,
+};
+
+// Spatial raycast acceleration structures (built once per scene load)
+let worldRayChunks = []; // [{ min, max, tris: Float32Array (9 floats/tri), brushes: [] }]
+let propRayItems = [];   // [{ min, max, tris: Float32Array, entity }]
+let markerRayItems = []; // [{ min, max, tris: Float32Array, entity }] (spawns/pickups/objectives)
+let triggerRayItems = []; // [{ min, max, tris: Float32Array, type, data, label }] (doors/triggers/clips)
+
+// ---------------------------------------------------------------------------
+// Math Helpers (Right-Handed Z-up: +X East, +Y North, +Z Up)
+// ---------------------------------------------------------------------------
+function sub3(a, b) { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+function add3(a, b) { return [a[0]+b[0], a[1]+b[1], a[2]+b[2]]; }
+function scale3(a, s) { return [a[0]*s, a[1]*s, a[2]*s]; }
+function dot3(a, b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+function cross3(a, b) {
+  return [
+    a[1]*b[2] - a[2]*b[1],
+    a[2]*b[0] - a[0]*b[2],
+    a[0]*b[1] - a[1]*b[0],
+  ];
+}
+function norm3(v) {
+  const m = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0]/m, v[1]/m, v[2]/m];
+}
+function mulMat4(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      out[c*4 + r] =
+        a[0*4 + r]*b[c*4 + 0] +
+        a[1*4 + r]*b[c*4 + 1] +
+        a[2*4 + r]*b[c*4 + 2] +
+        a[3*4 + r]*b[c*4 + 3];
+    }
+  }
+  return out;
+}
+function transformPoint4(m, p) {
+  const x = p[0], y = p[1], z = p[2];
+  return [
+    m[0]*x + m[4]*y + m[8]*z + m[12],
+    m[1]*x + m[5]*y + m[9]*z + m[13],
+    m[2]*x + m[6]*y + m[10]*z + m[14],
+    m[3]*x + m[7]*y + m[11]*z + m[15],
+  ];
+}
+function lookAtMat4(eye, target, up) {
+  const f = norm3(sub3(target, eye));
+  let s = cross3(f, up);
+  if (Math.hypot(s[0], s[1], s[2]) < 1e-5) s = cross3(f, [0, 1, 0]);
+  s = norm3(s);
+  const u = cross3(s, f);
+  const m = new Float32Array(16);
+  m[0]=s[0]; m[4]=s[1]; m[8]=s[2];   m[12]=-dot3(s, eye);
+  m[1]=u[0]; m[5]=u[1]; m[9]=u[2];   m[13]=-dot3(u, eye);
+  m[2]=-f[0];m[6]=-f[1];m[10]=-f[2]; m[14]=dot3(f, eye);
+  m[3]=0;    m[7]=0;    m[11]=0;     m[15]=1;
+  return m;
+}
+function perspMat4(fovRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovRad / 2);
+  const nf = 1 / (near - far);
+  const m = new Float32Array(16);
+  m[0] = f / aspect;
+  m[5] = f;
+  m[10] = (far + near) * nf;
+  m[11] = -1;
+  m[14] = 2 * far * near * nf;
+  return m;
+}
+function orthoMat4(left, right, bottom, top, near, far) {
+  const m = new Float32Array(16);
+  m[0] = 2 / (right - left);
+  m[5] = 2 / (top - bottom);
+  m[10] = -2 / (far - near);
+  m[12] = -(right + left) / (right - left);
+  m[13] = -(top + bottom) / (top - bottom);
+  m[14] = -(far + near) / (far - near);
+  m[15] = 1;
+  return m;
+}
+function hexToRgba(hex, alpha = 1.0) {
+  const h = (hex || "#76818c").replace("#", "");
+  const n = parseInt(h.length === 3 ? h.split("").map(c => c + c).join("") : h, 16);
+  return [((n >> 16) & 255)/255, ((n >> 8) & 255)/255, (n & 255)/255, alpha];
+}
+function sourceEulerRotate(pt, anglesDeg) {
+  const py = (anglesDeg[0] || 0) * Math.PI / 180;
+  const yz = (anglesDeg[1] || 0) * Math.PI / 180;
+  const rx = (anglesDeg[2] || 0) * Math.PI / 180;
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const cy = Math.cos(py), sy = Math.sin(py);
+  const cz = Math.cos(yz), sz = Math.sin(yz);
+  let x = pt[0], y = pt[1], z = pt[2];
+  let y1 = y*cx - z*sx, z1 = y*sx + z*cx;
+  y = y1; z = z1;
+  let x2 = x*cy + z*sy, z2 = -x*sy + z*cy;
+  x = x2; z = z2;
+  return [x*cz - y*sz, x*sz + y*cz, z];
+}
+
+function getFlyBasis() {
+  const yr = state.cam.flyYaw * Math.PI / 180;
+  const pr = Math.max(-89, Math.min(89, state.cam.flyPitch)) * Math.PI / 180;
+  const cp = Math.cos(pr);
+  const fwd = [cp * Math.cos(yr), cp * Math.sin(yr), Math.sin(pr)];
+  const right = norm3(cross3(fwd, [0, 0, 1]));
+  const up = cross3(right, fwd);
+  return { fwd, right, up };
+}
+
+function syncFlyFromTarget() {
+  const { target, dist, yaw, pitch } = state.cam;
+  const yr = yaw * Math.PI / 180;
+  const pr = Math.max(4, Math.min(88, pitch)) * Math.PI / 180;
+  const cp = Math.cos(pr);
+  const eye = [
+    target[0] + dist * cp * Math.cos(yr),
+    target[1] + dist * cp * Math.sin(yr),
+    target[2] + dist * Math.sin(pr),
+  ];
+  const dir = norm3(sub3(target, eye));
+  state.cam.flyPos = eye;
+  state.cam.flyYaw = Math.atan2(dir[1], dir[0]) * 180 / Math.PI;
+  state.cam.flyPitch = Math.asin(Math.max(-0.999, Math.min(0.999, dir[2]))) * 180 / Math.PI;
+}
+
+function syncTargetFromFly() {
+  const { fwd } = getFlyBasis();
+  const focusDist = Math.min(900, Math.max(320, state.cam.dist * 0.35));
+  const tgt = add3(state.cam.flyPos, scale3(fwd, focusDist));
+  const back = norm3(sub3(state.cam.flyPos, tgt));
+  state.cam.target = tgt;
+  state.cam.dist = focusDist;
+  state.cam.yaw = Math.atan2(back[1], back[0]) * 180 / Math.PI;
+  state.cam.pitch = Math.max(5, Math.min(88, Math.asin(Math.max(0.08, Math.min(0.998, back[2]))) * 180 / Math.PI));
+}
+
+function getCameraVectors() {
+  const { target, dist } = state.cam;
+  if (state.mode === "2d") {
+    const eye = [target[0], target[1], target[2] + Math.max(dist, 400)];
+    return { eye, target, up: [0, 1, 0] };
+  }
+  const { fwd } = getFlyBasis();
+  const eye = state.cam.flyPos;
+  return { eye, target: add3(eye, scale3(fwd, 256)), up: [0, 0, 1] };
+}
+
+function computeMVP(width, height) {
+  const aspect = Math.max(0.1, width / Math.max(1, height));
+  const { eye, target, up } = getCameraVectors();
+  const view = lookAtMat4(eye, target, up);
+  let proj;
+  if (state.mode === "2d") {
+    const halfH = Math.max(120, state.cam.dist * 0.56);
+    const halfW = halfH * aspect;
+    proj = orthoMat4(-halfW, halfW, -halfH, halfH, -12000, 24000);
+  } else {
+    proj = perspMat4(state.mode === "fly" ? 62 * Math.PI / 180 : 44 * Math.PI / 180, aspect, 6, 36000);
+  }
+  return { mvp: mulMat4(proj, view), view, proj, eye };
+}
+
+function projectToScreen(pt, mvp, w, h) {
+  const c = transformPoint4(mvp, pt);
+  if (state.mode !== "2d" && c[3] <= 0.01) return null;
+  const invW = Math.abs(c[3]) > 1e-6 ? 1 / c[3] : 1;
+  return {
+    x: (c[0] * invW * 0.5 + 0.5) * w,
+    y: (0.5 - c[1] * invW * 0.5) * h,
+    ndcZ: c[2] * invW,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// WebGL Hardware Z-Buffered Renderer
+// ---------------------------------------------------------------------------
+const glCanvas = document.getElementById("glCanvas");
+const hudCanvas = document.getElementById("hudCanvas");
+const hudCtx = hudCanvas.getContext("2d");
+const gl = glCanvas.getContext("webgl", { antialias: true, alpha: false, preserveDrawingBuffer: true });
+
+let progTri = null;
+let progTexTri = null;
+let progLine = null;
+const buffers = {};
+const glTextures = new Map(); // matKey -> { tex, ready, alphaCutout, dataUri }
+let worldTexBatches = [];     // [{ matKey, buf, count }]
+let propTexBatches = [];      // [{ matKey, buf, count }]
+
+function initWebGL() {
+  if (!gl) return;
+  const vsTri = `
+    attribute vec3 aPos;
+    attribute vec3 aNormal;
+    attribute vec4 aColor;
+    uniform mat4 uMVP;
+    varying vec3 vNormal;
+    varying vec4 vColor;
+    void main() {
+      vNormal = aNormal;
+      vColor = aColor;
+      gl_Position = uMVP * vec4(aPos, 1.0);
+    }
+  `;
+  const fsTri = `
+    precision mediump float;
+    uniform float uLit;
+    varying vec3 vNormal;
+    varying vec4 vColor;
+    void main() {
+      vec3 col = vColor.rgb;
+      if (uLit > 0.5) {
+        vec3 n = normalize(vNormal);
+        vec3 sun = normalize(vec3(0.45, -0.35, 0.82));
+        float ndl = max(dot(n, sun), 0.0);
+        float hemi = 0.5 + 0.5 * n.z;
+        float shade = 0.44 + 0.44 * ndl + 0.16 * hemi;
+        col *= shade;
+      }
+      gl_FragColor = vec4(col, vColor.a);
+    }
+  `;
+  const vsTexTri = `
+    attribute vec3 aPos;
+    attribute vec3 aNormal;
+    attribute vec2 aUV;
+    uniform mat4 uMVP;
+    varying vec3 vNormal;
+    varying vec2 vUV;
+    void main() {
+      vNormal = aNormal;
+      vUV = aUV;
+      gl_Position = uMVP * vec4(aPos, 1.0);
+    }
+  `;
+  const fsTexTri = `
+    precision mediump float;
+    uniform sampler2D uTex;
+    uniform float uLit;
+    uniform float uAlphaCutout;
+    varying vec3 vNormal;
+    varying vec2 vUV;
+    void main() {
+      vec4 texel = texture2D(uTex, vUV);
+      if (uAlphaCutout > 0.5 && texel.a < 0.35) discard;
+      vec3 col = texel.rgb;
+      if (uLit > 0.5) {
+        vec3 n = normalize(vNormal);
+        vec3 sun = normalize(vec3(0.45, -0.35, 0.82));
+        float ndl = max(dot(n, sun), 0.0);
+        float hemi = 0.5 + 0.5 * n.z;
+        float shade = 0.52 + 0.36 * ndl + 0.14 * hemi;
+        col *= shade;
+      }
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+  const vsLine = `
+    attribute vec3 aPos;
+    attribute vec4 aColor;
+    uniform mat4 uMVP;
+    varying vec4 vColor;
+    void main() {
+      vColor = aColor;
+      gl_Position = uMVP * vec4(aPos, 1.0);
+    }
+  `;
+  const fsLine = `
+    precision mediump float;
+    varying vec4 vColor;
+    void main() {
+      gl_FragColor = vColor;
+    }
+  `;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+  function link(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    return p;
+  }
+
+  progTri = link(vsTri, fsTri);
+  progTexTri = link(vsTexTri, fsTexTri);
+  progLine = link(vsLine, fsLine);
+  gl.clearColor(0.094, 0.129, 0.165, 1.0);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+}
+
+function isPow2(v) { return v > 0 && (v & (v - 1)) === 0; }
+
+function syncSceneTextures(sc) {
+  if (!gl) return;
+  const texMap = (sc && sc.textures) ? sc.textures : {};
+  // Clean up textures no longer referenced
+  for (const [k, rec] of glTextures.entries()) {
+    if (!texMap[k] || texMap[k].data_uri !== rec.dataUri) {
+      gl.deleteTexture(rec.tex);
+      glTextures.delete(k);
+    }
+  }
+  for (const [matKey, info] of Object.entries(texMap)) {
+    if (!info || !info.data_uri || glTextures.has(matKey)) continue;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    // 1x1 neutral placeholder while PNG image decodes
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([140, 146, 152, 255]));
+    const rec = { tex, ready: false, alphaCutout: !!info.alpha_cutout, dataUri: info.data_uri };
+    glTextures.set(matKey, rec);
+    const img = new Image();
+    img.onload = () => {
+      if (glTextures.get(matKey) !== rec) return;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      if (isPow2(img.width) && isPow2(img.height)) {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.generateMipmap(gl.TEXTURE_2D);
+      } else {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      }
+      rec.ready = true;
+    };
+    img.src = info.data_uri;
+  }
+}
+
+function clearTexBatches(list) {
+  if (!gl) return;
+  for (const b of list) {
+    if (b.buf) gl.deleteBuffer(b.buf);
+  }
+  list.length = 0;
+}
+
+function uploadTexBatches(mapByMat) {
+  const out = [];
+  if (!gl) return out;
+  for (const [matKey, arr] of mapByMat.entries()) {
+    if (!arr.length) continue;
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    out.push({ matKey, buf, count: arr.length / 8 });
+  }
+  return out;
+}
+
+function pushTexTri(arr, p0, p1, p2, n, uv0, uv1, uv2) {
+  arr.push(
+    p0[0], p0[1], p0[2], n[0], n[1], n[2], uv0[0], uv0[1],
+    p1[0], p1[1], p1[2], n[0], n[1], n[2], uv1[0], uv1[1],
+    p2[0], p2[1], p2[2], n[0], n[1], n[2], uv2[0], uv2[1],
+  );
+}
+
+function uploadTriBuffer(key, data) {
+  if (!gl) return;
+  if (buffers[key]) gl.deleteBuffer(buffers[key].buf);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  buffers[key] = { buf, count: data.length / 10 };
+}
+
+function uploadLineBuffer(key, data) {
+  if (!gl) return;
+  if (buffers[key]) gl.deleteBuffer(buffers[key].buf);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  buffers[key] = { buf, count: data.length / 7 };
+}
+
+function pushTri(arr, p0, p1, p2, n, rgba) {
+  arr.push(
+    p0[0], p0[1], p0[2], n[0], n[1], n[2], rgba[0], rgba[1], rgba[2], rgba[3],
+    p1[0], p1[1], p1[2], n[0], n[1], n[2], rgba[0], rgba[1], rgba[2], rgba[3],
+    p2[0], p2[1], p2[2], n[0], n[1], n[2], rgba[0], rgba[1], rgba[2], rgba[3],
+  );
+}
+function pushLine(arr, a, b, rgba) {
+  arr.push(
+    a[0], a[1], a[2], rgba[0], rgba[1], rgba[2], rgba[3],
+    b[0], b[1], b[2], rgba[0], rgba[1], rgba[2], rgba[3],
+  );
+}
+function pushBoxTris(arr, lineArr, mins, maxs, rgba, edgeRgba, origin = null, angles = null) {
+  const [x0, y0, z0] = mins;
+  const [x1, y1, z1] = maxs;
+  const rawCorners = [
+    [x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],
+    [x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],
+  ];
+  const pts = origin
+    ? rawCorners.map(p => add3(origin, sourceEulerRotate(p, angles || [0,0,0])))
+    : rawCorners;
+  const quads = [
+    [4,5,6,7],[0,3,2,1],[0,1,5,4],[2,3,7,6],[1,2,6,5],[3,0,4,7],
+  ];
+  for (const [a,b,c,d] of quads) {
+    const n = norm3(cross3(sub3(pts[b], pts[a]), sub3(pts[c], pts[a])));
+    pushTri(arr, pts[a], pts[b], pts[c], n, rgba);
+    pushTri(arr, pts[a], pts[c], pts[d], n, rgba);
+  }
+  if (lineArr && edgeRgba) {
+    const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    for (const [a,b] of edges) pushLine(lineArr, pts[a], pts[b], edgeRgba);
+  }
+}
+function pushBoxEdges(lineArr, mins, maxs, edgeRgba, origin = null, angles = null) {
+  const [x0, y0, z0] = mins;
+  const [x1, y1, z1] = maxs;
+  const rawCorners = [
+    [x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],
+    [x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],
+  ];
+  const pts = origin
+    ? rawCorners.map(p => add3(origin, sourceEulerRotate(p, angles || [0,0,0])))
+    : rawCorners;
+  const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+  for (const [a,b] of edges) pushLine(lineArr, pts[a], pts[b], edgeRgba);
+}
+
+function navAreaColor(area) {
+  const attrs = area.attributes || [];
+  if (attrs.includes("STUCK_RISK")) return hexToRgba("#e05252", 0.58);
+  if (attrs.includes("CONTROL_POINT")) return hexToRgba("#d99326", 0.56);
+  if (attrs.includes("RED_SPAWN")) return hexToRgba("#c44536", 0.48);
+  if (attrs.includes("BLU_SPAWN")) return hexToRgba("#3b77a3", 0.48);
+  if (attrs.includes("SNIPER_SPOT") || attrs.includes("SENTRY_SPOT")) return hexToRgba("#38bdf8", 0.45);
+  return hexToRgba("#2ea873", 0.36);
+}
+
+// Build spatial grid of world triangles for instant <2ms ray-triangle surface snapping
+function buildWorldRayGrid(rawTris, triBrushes) {
+  const cellSize = 512;
+  const map = new Map();
+  const triCount = rawTris.length / 9;
+  for (let t = 0; t < triCount; t++) {
+    const i = t * 9;
+    const x0 = rawTris[i], y0 = rawTris[i+1], z0 = rawTris[i+2];
+    const x1 = rawTris[i+3], y1 = rawTris[i+4], z1 = rawTris[i+5];
+    const x2 = rawTris[i+6], y2 = rawTris[i+7], z2 = rawTris[i+8];
+    const cx = Math.floor(((x0 + x1 + x2) / 3) / cellSize);
+    const cy = Math.floor(((y0 + y1 + y2) / 3) / cellSize);
+    const key = `${cx},${cy}`;
+    let cell = map.get(key);
+    if (!cell) {
+      cell = {
+        min: [Infinity, Infinity, Infinity],
+        max: [-Infinity, -Infinity, -Infinity],
+        arr: [],
+        brushes: [],
+      };
+      map.set(key, cell);
+    }
+    const xs = [x0, x1, x2], ys = [y0, y1, y2], zs = [z0, z1, z2];
+    for (let k = 0; k < 3; k++) {
+      if (xs[k] < cell.min[0]) cell.min[0] = xs[k];
+      if (ys[k] < cell.min[1]) cell.min[1] = ys[k];
+      if (zs[k] < cell.min[2]) cell.min[2] = zs[k];
+      if (xs[k] > cell.max[0]) cell.max[0] = xs[k];
+      if (ys[k] > cell.max[1]) cell.max[1] = ys[k];
+      if (zs[k] > cell.max[2]) cell.max[2] = zs[k];
+    }
+    cell.arr.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+    cell.brushes.push(triBrushes ? triBrushes[t] : null);
+  }
+  const chunks = [];
+  for (const cell of map.values()) {
+    chunks.push({
+      min: cell.min,
+      max: cell.max,
+      tris: new Float32Array(cell.arr),
+      brushes: cell.brushes,
+    });
+  }
+  return chunks;
+}
+
+function rebuildSceneBuffers() {
+  const sc = state.scene;
+  if (!sc || !gl) return;
+
+  syncSceneTextures(sc);
+  clearTexBatches(worldTexBatches);
+  clearTexBatches(propTexBatches);
+
+  const texCatalog = sc.textures || {};
+  const worldTexMap = new Map();
+  const propTexMap = new Map();
+  const worldTexFallback = [];
+  const propTexFallback = [];
+
+  function getTexArr(map, key) {
+    let a = map.get(key);
+    if (!a) { a = []; map.set(key, a); }
+    return a;
+  }
+
+  const worldTris = [];
+  const worldEdges = [];
+  const skyTris = [];
+  const skyEdges = [];
+  const triggerTris = [];
+  const triggerEdges = [];
+  const propMeshTris = [];
+  const spawnTris = [];
+  const navTris = [];
+  const navEdges = [];
+  const trackLines = [];
+
+  const rayWorldRaw = [];
+  const rayWorldBrushes = [];
+  propRayItems = [];
+  markerRayItems = [];
+  triggerRayItems = [];
+
+  const edgeCol = [0.06, 0.09, 0.12, 0.52];
+
+  // Compiled Valve .bsp flat world + displacement triangles
+  const bspFlat = sc.bsp_world_verts || [];
+  const bspUVs = sc.bsp_world_uvs || [];
+  const bspMats = sc.bsp_world_mats || [];
+  const bspTriMats = sc.bsp_world_tri_mats || [];
+  const hasBspTex = bspUVs.length >= (bspFlat.length / 27) * 6 && bspTriMats.length >= (bspFlat.length / 27);
+  for (let i = 0, ti = 0; i < bspFlat.length; i += 27, ti++) {
+    for (let v = 0; v < 3; v++) {
+      const o = i + v * 9;
+      worldTris.push(
+        bspFlat[o], bspFlat[o+1], bspFlat[o+2],
+        bspFlat[o+3], bspFlat[o+4], bspFlat[o+5],
+        bspFlat[o+6], bspFlat[o+7], bspFlat[o+8], 1.0,
+      );
+    }
+    const matIdx = hasBspTex ? bspTriMats[ti] : -1;
+    const matKey = matIdx >= 0 && matIdx < bspMats.length ? bspMats[matIdx] : "";
+    if (matKey && texCatalog[matKey]) {
+      const uo = ti * 6;
+      const dst = getTexArr(worldTexMap, matKey);
+      pushTexTri(
+        dst,
+        [bspFlat[i], bspFlat[i+1], bspFlat[i+2]],
+        [bspFlat[i+9], bspFlat[i+10], bspFlat[i+11]],
+        [bspFlat[i+18], bspFlat[i+19], bspFlat[i+20]],
+        [bspFlat[i+3], bspFlat[i+4], bspFlat[i+5]],
+        [bspUVs[uo], bspUVs[uo+1]],
+        [bspUVs[uo+2], bspUVs[uo+3]],
+        [bspUVs[uo+4], bspUVs[uo+5]],
+      );
+    } else {
+      for (let v = 0; v < 3; v++) {
+        const o = i + v * 9;
+        worldTexFallback.push(
+          bspFlat[o], bspFlat[o+1], bspFlat[o+2],
+          bspFlat[o+3], bspFlat[o+4], bspFlat[o+5],
+          bspFlat[o+6], bspFlat[o+7], bspFlat[o+8], 1.0,
+        );
+      }
+    }
+    rayWorldRaw.push(
+      bspFlat[i], bspFlat[i+1], bspFlat[i+2],
+      bspFlat[i+9], bspFlat[i+10], bspFlat[i+11],
+      bspFlat[i+18], bspFlat[i+19], bspFlat[i+20],
+    );
+    rayWorldBrushes.push(null);
+  }
+
+  for (const b of sc.brushes || []) {
+    const isSky = b.category === "skybox";
+    const isTrig = b.category === "trigger" || b.category === "clip";
+    const rgba = hexToRgba(b.color, isSky ? 0.12 : isTrig ? 0.28 : 1.0);
+    const dstTri = isSky ? skyTris : isTrig ? triggerTris : worldTris;
+    const dstEdge = isSky ? skyEdges : isTrig ? triggerEdges : worldEdges;
+    const tMin = isTrig ? [Infinity, Infinity, Infinity] : null;
+    const tMax = isTrig ? [-Infinity, -Infinity, -Infinity] : null;
+    const tRayTris = isTrig ? [] : null;
+    for (const f of b.faces || []) {
+      const vs = f.verts;
+      const n = f.normal;
+      const matKey = (f.material || "").replace(/\\/g, "/").replace(/^\/+/, "").toUpperCase();
+      const texMeta = (!isSky && !isTrig) ? texCatalog[matKey] : null;
+      let faceUVs = null;
+      if (texMeta) {
+        const ow = texMeta.orig_width || 512;
+        const oh = texMeta.orig_height || 512;
+        const ua = f.uaxis || [1, 0, 0, 0, 0.25];
+        const va = f.vaxis || [0, -1, 0, 0, 0.25];
+        faceUVs = vs.map(p => [
+          ((ua[0]*p[0] + ua[1]*p[1] + ua[2]*p[2]) / ua[4] + ua[3]) / ow,
+          ((va[0]*p[0] + va[1]*p[1] + va[2]*p[2]) / va[4] + va[3]) / oh,
+        ]);
+      }
+      for (let i = 1; i < vs.length - 1; i++) {
+        pushTri(dstTri, vs[0], vs[i], vs[i+1], n, rgba);
+        if (isTrig) {
+          for (const v of [vs[0], vs[i], vs[i+1]]) {
+            if (v[0] < tMin[0]) tMin[0] = v[0];
+            if (v[1] < tMin[1]) tMin[1] = v[1];
+            if (v[2] < tMin[2]) tMin[2] = v[2];
+            if (v[0] > tMax[0]) tMax[0] = v[0];
+            if (v[1] > tMax[1]) tMax[1] = v[1];
+            if (v[2] > tMax[2]) tMax[2] = v[2];
+          }
+          tRayTris.push(
+            vs[0][0], vs[0][1], vs[0][2],
+            vs[i][0], vs[i][1], vs[i][2],
+            vs[i+1][0], vs[i+1][1], vs[i+1][2],
+          );
+        } else if (!isSky) {
+          if (texMeta && faceUVs) {
+            pushTexTri(getTexArr(worldTexMap, matKey), vs[0], vs[i], vs[i+1], n, faceUVs[0], faceUVs[i], faceUVs[i+1]);
+          } else {
+            pushTri(worldTexFallback, vs[0], vs[i], vs[i+1], n, rgba);
+          }
+          rayWorldRaw.push(
+            vs[0][0], vs[0][1], vs[0][2],
+            vs[i][0], vs[i][1], vs[i][2],
+            vs[i+1][0], vs[i+1][1], vs[i+1][2],
+          );
+          rayWorldBrushes.push(b);
+        }
+      }
+      for (let i = 0; i < vs.length; i++) {
+        pushLine(dstEdge, vs[i], vs[(i+1)%vs.length], isSky ? [0.55,0.65,0.75,0.22] : edgeCol);
+      }
+    }
+    if (isTrig && tRayTris.length >= 9) {
+      triggerRayItems.push({
+        min: tMin,
+        max: tMax,
+        tris: new Float32Array(tRayTris),
+        type: "brush",
+        data: b,
+        label: `${b.label} (${b.material})`,
+      });
+    }
+  }
+
+  worldRayChunks = buildWorldRayGrid(rayWorldRaw, rayWorldBrushes);
+
+  for (const e of sc.entities || []) {
+    if (e.faces && e.faces.length) {
+      const rgba = hexToRgba(e.color, 0.26);
+      const ec = hexToRgba(e.color, 0.72);
+      const eMin = [Infinity, Infinity, Infinity];
+      const eMax = [-Infinity, -Infinity, -Infinity];
+      const eRayTris = [];
+      for (const f of e.faces) {
+        const vs = f.verts;
+        for (let i = 1; i < vs.length - 1; i++) {
+          pushTri(triggerTris, vs[0], vs[i], vs[i+1], f.normal, rgba);
+          for (const v of [vs[0], vs[i], vs[i+1]]) {
+            if (v[0] < eMin[0]) eMin[0] = v[0];
+            if (v[1] < eMin[1]) eMin[1] = v[1];
+            if (v[2] < eMin[2]) eMin[2] = v[2];
+            if (v[0] > eMax[0]) eMax[0] = v[0];
+            if (v[1] > eMax[1]) eMax[1] = v[1];
+            if (v[2] > eMax[2]) eMax[2] = v[2];
+          }
+          eRayTris.push(
+            vs[0][0], vs[0][1], vs[0][2],
+            vs[i][0], vs[i][1], vs[i][2],
+            vs[i+1][0], vs[i+1][1], vs[i+1][2],
+          );
+        }
+        for (let i = 0; i < vs.length; i++) {
+          pushLine(triggerEdges, vs[i], vs[(i+1)%vs.length], ec);
+        }
+      }
+      if (eRayTris.length >= 9) {
+        triggerRayItems.push({
+          min: eMin,
+          max: eMax,
+          tris: new Float32Array(eRayTris),
+          type: "entity",
+          data: e,
+          label: `${e.classname}${e.targetname ? ` (${e.targetname})` : ""}`,
+        });
+      }
+    }
+    if (e.category === "prop") {
+      const mesh = e.model && sc.prop_meshes ? sc.prop_meshes[e.model] : null;
+      const mins = mesh ? mesh.mins : [-24, -24, 0];
+      const maxs = mesh ? mesh.maxs : [24, 24, 48];
+      const org = e.origin;
+      const ang = e.angles || [0, 0, 0];
+      const pMin = [Infinity, Infinity, Infinity];
+      const pMax = [-Infinity, -Infinity, -Infinity];
+      const pRayTris = [];
+
+      function accBox(v) {
+        if (v[0] < pMin[0]) pMin[0] = v[0];
+        if (v[1] < pMin[1]) pMin[1] = v[1];
+        if (v[2] < pMin[2]) pMin[2] = v[2];
+        if (v[0] > pMax[0]) pMax[0] = v[0];
+        if (v[1] > pMax[1]) pMax[1] = v[1];
+        if (v[2] > pMax[2]) pMax[2] = v[2];
+      }
+
+      if (mesh && mesh.has_mesh && mesh.indices && mesh.indices.length >= 3) {
+        const mlow = (e.model || "").toLowerCase();
+        const propHex =
+          mlow.includes("foliage") || mlow.includes("tree") || mlow.includes("bush") ? "#4a7852" :
+          mlow.includes("bomb_cart") ? "#d99326" :
+          mlow.includes("silo") || mlow.includes("tank") || mlow.includes("metal") || mlow.includes("train") || mlow.includes("locker") || mlow.includes("bridge") || mlow.includes("steel") ? "#8d9aa6" :
+          mlow.includes("rock") || mlow.includes("cliff") ? "#7d7369" :
+          "#c4a27b";
+        const pCol = hexToRgba(propHex, 1.0);
+        const pos = mesh.positions;
+        const nrm = mesh.normals;
+        const uvs = mesh.uvs || [];
+        const idx = mesh.indices;
+        const subs = (mesh.submeshes && mesh.submeshes.length)
+          ? mesh.submeshes
+          : [{ material: "", start: 0, count: idx.length }];
+        const hasUVs = uvs.length >= (pos.length / 3) * 2;
+
+        for (const sm of subs) {
+          const smMat = (sm.material || "").toUpperCase();
+          const hasTex = !!(hasUVs && smMat && texCatalog[smMat]);
+          const texDst = hasTex ? getTexArr(propTexMap, smMat) : null;
+          const end = Math.min(idx.length, sm.start + sm.count);
+          for (let i = sm.start; i + 2 < end; i += 3) {
+            const vIdx0 = idx[i], vIdx1 = idx[i+1], vIdx2 = idx[i+2];
+            const i0 = vIdx0*3, i1 = vIdx1*3, i2 = vIdx2*3;
+            const v0 = add3(org, sourceEulerRotate([pos[i0], pos[i0+1], pos[i0+2]], ang));
+            const v1 = add3(org, sourceEulerRotate([pos[i1], pos[i1+1], pos[i1+2]], ang));
+            const v2 = add3(org, sourceEulerRotate([pos[i2], pos[i2+1], pos[i2+2]], ang));
+            const n0 = norm3(sourceEulerRotate([nrm[i0], nrm[i0+1], nrm[i0+2]], ang));
+            pushTri(propMeshTris, v0, v1, v2, n0, pCol);
+            if (texDst) {
+              pushTexTri(
+                texDst, v0, v1, v2, n0,
+                [uvs[vIdx0*2], uvs[vIdx0*2+1]],
+                [uvs[vIdx1*2], uvs[vIdx1*2+1]],
+                [uvs[vIdx2*2], uvs[vIdx2*2+1]],
+              );
+            } else {
+              pushTri(propTexFallback, v0, v1, v2, n0, pCol);
+            }
+            accBox(v0); accBox(v1); accBox(v2);
+            pRayTris.push(v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], v2[0], v2[1], v2[2]);
+          }
+        }
+      } else {
+        const tmpArr = [];
+        pushBoxTris(tmpArr, null, mins, maxs, hexToRgba("#b89674", 0.9), null, org, ang);
+        for (let i = 0; i < tmpArr.length; i++) {
+          propMeshTris.push(tmpArr[i]);
+          propTexFallback.push(tmpArr[i]);
+        }
+        for (let i = 0; i < tmpArr.length; i += 30) {
+          const v0 = [tmpArr[i], tmpArr[i+1], tmpArr[i+2]];
+          const v1 = [tmpArr[i+10], tmpArr[i+11], tmpArr[i+12]];
+          const v2 = [tmpArr[i+20], tmpArr[i+21], tmpArr[i+22]];
+          accBox(v0); accBox(v1); accBox(v2);
+          pRayTris.push(v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], v2[0], v2[1], v2[2]);
+        }
+      }
+      if (pRayTris.length >= 9) {
+        propRayItems.push({ min: pMin, max: pMax, tris: new Float32Array(pRayTris), entity: e });
+      }
+    } else if (e.category === "spawn" || e.category === "pickup" || e.category === "objective") {
+      const r = e.category === "spawn" ? 20 : e.category === "objective" ? 28 : 14;
+      const h = e.category === "spawn" ? 72 : e.category === "objective" ? 22 : 20;
+      const tmpMarker = [];
+      pushBoxTris(tmpMarker, null, [-r, -r, 0], [r, r, h], hexToRgba(e.color, 0.92), null, e.origin, e.angles);
+      const mMin = [Infinity, Infinity, Infinity];
+      const mMax = [-Infinity, -Infinity, -Infinity];
+      const mRayTris = [];
+      for (let i = 0; i < tmpMarker.length; i++) spawnTris.push(tmpMarker[i]);
+      for (let i = 0; i < tmpMarker.length; i += 30) {
+        const v0 = [tmpMarker[i], tmpMarker[i+1], tmpMarker[i+2]];
+        const v1 = [tmpMarker[i+10], tmpMarker[i+11], tmpMarker[i+12]];
+        const v2 = [tmpMarker[i+20], tmpMarker[i+21], tmpMarker[i+22]];
+        for (const v of [v0, v1, v2]) {
+          if (v[0] < mMin[0]) mMin[0] = v[0];
+          if (v[1] < mMin[1]) mMin[1] = v[1];
+          if (v[2] < mMin[2]) mMin[2] = v[2];
+          if (v[0] > mMax[0]) mMax[0] = v[0];
+          if (v[1] > mMax[1]) mMax[1] = v[1];
+          if (v[2] > mMax[2]) mMax[2] = v[2];
+        }
+        mRayTris.push(v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], v2[0], v2[1], v2[2]);
+      }
+      if (mRayTris.length >= 9) {
+        markerRayItems.push({ min: mMin, max: mMax, tris: new Float32Array(mRayTris), entity: e });
+      }
+    }
+  }
+
+  // Nav mesh quads
+  if (sc.nav && sc.nav.areas) {
+    for (const a of sc.nav.areas) {
+      const c = a.corners;
+      const lift = 2.0;
+      const p0 = [c[0][0], c[0][1], c[0][2] + lift];
+      const p1 = [c[1][0], c[1][1], c[1][2] + lift];
+      const p2 = [c[2][0], c[2][1], c[2][2] + lift];
+      const p3 = [c[3][0], c[3][1], c[3][2] + lift];
+      const n = [0, 0, 1];
+      const rgba = navAreaColor(a);
+      pushTri(navTris, p0, p1, p2, n, rgba);
+      pushTri(navTris, p0, p2, p3, n, rgba);
+      const border = [rgba[0], rgba[1], rgba[2], 0.88];
+      pushLine(navEdges, p0, p1, border);
+      pushLine(navEdges, p1, p2, border);
+      pushLine(navEdges, p2, p3, border);
+      pushLine(navEdges, p3, p0, border);
+    }
+  }
+
+  // Payload Track polyline
+  const trk = sc.payload_track || [];
+  for (let i = 0; i < trk.length - 1; i++) {
+    const a = trk[i].origin;
+    const b = trk[i+1].origin;
+    pushLine(trackLines, [a[0], a[1], a[2] + 6], [b[0], b[1], b[2] + 6], [0.96, 0.76, 0.22, 0.95]);
+  }
+
+  uploadTriBuffer("worldTris", worldTris);
+  uploadTriBuffer("worldTexFallback", worldTexFallback);
+  uploadLineBuffer("worldEdges", worldEdges);
+  uploadTriBuffer("skyTris", skyTris);
+  uploadLineBuffer("skyEdges", skyEdges);
+  uploadTriBuffer("triggerTris", triggerTris);
+  uploadLineBuffer("triggerEdges", triggerEdges);
+  uploadTriBuffer("propMeshTris", propMeshTris);
+  uploadTriBuffer("propTexFallback", propTexFallback);
+  uploadTriBuffer("spawnTris", spawnTris);
+  uploadTriBuffer("navTris", navTris);
+  uploadLineBuffer("navEdges", navEdges);
+  uploadLineBuffer("trackLines", trackLines);
+  worldTexBatches = uploadTexBatches(worldTexMap);
+  propTexBatches = uploadTexBatches(propTexMap);
+}
+
+// 3D Ghost Pin buffer (crisp translucent cyan pin stem + octahedral beacon on exact surface hit)
+function rebuildGhostPinBuffer() {
+  if (!gl) return;
+  const pt = state.pinMode ? (state.ghostPinPos || state.pendingPinPos) : state.pendingPinPos;
+  if (!pt) {
+    uploadTriBuffer("ghostPinTris", []);
+    uploadLineBuffer("ghostPinLines", []);
+    return;
+  }
+  const tris = [];
+  const lines = [];
+  const [x, y, z] = pt;
+  const col = state.pinMode ? [0.22, 0.74, 0.97, 0.72] : [0.01, 0.52, 0.78, 0.85];
+  const edgeCol = [0.75, 0.93, 1.0, 0.95];
+  // Vertical pin stem
+  pushLine(lines, [x, y, z], [x, y, z + 56], edgeCol);
+  // Base ring cross on surface
+  pushLine(lines, [x - 16, y, z + 1], [x + 16, y, z + 1], edgeCol);
+  pushLine(lines, [x, y - 16, z + 1], [x, y + 16, z + 1], edgeCol);
+  // Octahedral beacon head hovering at z + 56
+  const top = [x, y, z + 74], bot = [x, y, z + 38];
+  const r = 15;
+  const ring = [[x+r, y, z+56], [x, y+r, z+56], [x-r, y, z+56], [x, y-r, z+56]];
+  for (let i = 0; i < 4; i++) {
+    const a = ring[i], b = ring[(i + 1) % 4];
+    const n1 = norm3(cross3(sub3(b, a), sub3(top, a)));
+    pushTri(tris, a, b, top, n1, col);
+    const n2 = norm3(cross3(sub3(bot, a), sub3(b, a)));
+    pushTri(tris, a, bot, b, n2, col);
+    pushLine(lines, a, b, edgeCol);
+    pushLine(lines, a, top, edgeCol);
+    pushLine(lines, a, bot, edgeCol);
+  }
+  uploadTriBuffer("ghostPinTris", tris);
+  uploadLineBuffer("ghostPinLines", lines);
+}
+
+// 3D Selection wireframe bounding box (crisp blue outline only)
+function rebuildSelectionBuffer() {
+  if (!gl) return;
+  const sel = state.selected;
+  if (!sel || !sel.data) {
+    uploadLineBuffer("selLines", []);
+    return;
+  }
+  const lines = [];
+  const blue = [0.22, 0.74, 0.97, 0.98]; // #38bdf8
+  const pad = 1.5;
+  const d = sel.data;
+
+  if (sel.type === "brush" && d.mins && d.maxs) {
+    pushBoxEdges(
+      lines,
+      [d.mins[0] - pad, d.mins[1] - pad, d.mins[2] - pad],
+      [d.maxs[0] + pad, d.maxs[1] + pad, d.maxs[2] + pad],
+      blue,
+    );
+  } else if (sel.type === "entity") {
+    const sc = state.scene;
+    if (d.category === "prop") {
+      const mesh = d.model && sc && sc.prop_meshes ? sc.prop_meshes[d.model] : null;
+      const mins = mesh ? mesh.mins : [-24, -24, 0];
+      const maxs = mesh ? mesh.maxs : [24, 24, 48];
+      pushBoxEdges(
+        lines,
+        [mins[0] - pad, mins[1] - pad, mins[2] - pad],
+        [maxs[0] + pad, maxs[1] + pad, maxs[2] + pad],
+        blue,
+        d.origin,
+        d.angles || [0, 0, 0],
+      );
+    } else if (d.faces && d.faces.length) {
+      const bMin = [Infinity, Infinity, Infinity];
+      const bMax = [-Infinity, -Infinity, -Infinity];
+      for (const f of d.faces) {
+        for (const v of f.verts || []) {
+          if (v[0] < bMin[0]) bMin[0] = v[0];
+          if (v[1] < bMin[1]) bMin[1] = v[1];
+          if (v[2] < bMin[2]) bMin[2] = v[2];
+          if (v[0] > bMax[0]) bMax[0] = v[0];
+          if (v[1] > bMax[1]) bMax[1] = v[1];
+          if (v[2] > bMax[2]) bMax[2] = v[2];
+        }
+      }
+      if (bMin[0] < Infinity) {
+        pushBoxEdges(
+          lines,
+          [bMin[0] - pad, bMin[1] - pad, bMin[2] - pad],
+          [bMax[0] + pad, bMax[1] + pad, bMax[2] + pad],
+          blue,
+        );
+      }
+    } else if (d.category === "spawn" || d.category === "pickup" || d.category === "objective") {
+      const r = d.category === "spawn" ? 20 : d.category === "objective" ? 28 : 14;
+      const h = d.category === "spawn" ? 72 : d.category === "objective" ? 22 : 20;
+      pushBoxEdges(lines, [-r - pad, -r - pad, -pad], [r + pad, r + pad, h + pad], blue, d.origin, d.angles || [0, 0, 0]);
+    } else if (d.origin) {
+      pushBoxEdges(lines, [-16, -16, -16], [16, 16, 16], blue, d.origin, [0, 0, 0]);
+    }
+  } else if (sel.type === "nav" && d.corners && d.corners.length === 4) {
+    const bot = d.corners.map(c => [c[0], c[1], c[2] + 3]);
+    const top = d.corners.map(c => [c[0], c[1], c[2] + 15]);
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      pushLine(lines, bot[i], bot[j], blue);
+      pushLine(lines, top[i], top[j], blue);
+      pushLine(lines, bot[i], top[i], blue);
+    }
+  } else if (sel.type === "pin" && d.pos) {
+    pushBoxEdges(lines, [-14, -14, 0], [14, 14, 36], blue, d.pos, [0, 0, 0]);
+  }
+  uploadLineBuffer("selLines", lines);
+}
+
+function drawTriBuffer(key, mvp, lit) {
+  const b = buffers[key];
+  if (!gl || !b || b.count === 0) return;
+  gl.useProgram(progTri);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progTri, "uMVP"), false, mvp);
+  gl.uniform1f(gl.getUniformLocation(progTri, "uLit"), lit ? 1.0 : 0.0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+  const stride = 10 * 4;
+  const locPos = gl.getAttribLocation(progTri, "aPos");
+  const locNorm = gl.getAttribLocation(progTri, "aNormal");
+  const locCol = gl.getAttribLocation(progTri, "aColor");
+  gl.enableVertexAttribArray(locPos);
+  gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(locNorm);
+  gl.vertexAttribPointer(locNorm, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(locCol);
+  gl.vertexAttribPointer(locCol, 4, gl.FLOAT, false, stride, 24);
+  gl.drawArrays(gl.TRIANGLES, 0, b.count);
+}
+
+function drawTexBatches(batches, mvp, lit) {
+  if (!gl || !progTexTri || !batches || !batches.length) return;
+  gl.useProgram(progTexTri);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progTexTri, "uMVP"), false, mvp);
+  gl.uniform1f(gl.getUniformLocation(progTexTri, "uLit"), lit ? 1.0 : 0.0);
+  gl.uniform1i(gl.getUniformLocation(progTexTri, "uTex"), 0);
+  const locCutout = gl.getUniformLocation(progTexTri, "uAlphaCutout");
+  const locPos = gl.getAttribLocation(progTexTri, "aPos");
+  const locNorm = gl.getAttribLocation(progTexTri, "aNormal");
+  const locUV = gl.getAttribLocation(progTexTri, "aUV");
+  const stride = 8 * 4;
+  gl.activeTexture(gl.TEXTURE0);
+
+  for (const b of batches) {
+    if (!b.count) continue;
+    const rec = glTextures.get(b.matKey);
+    if (!rec) continue;
+    gl.bindTexture(gl.TEXTURE_2D, rec.tex);
+    gl.uniform1f(locCutout, rec.alphaCutout ? 1.0 : 0.0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+    gl.enableVertexAttribArray(locPos);
+    gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(locNorm);
+    gl.vertexAttribPointer(locNorm, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(locUV);
+    gl.vertexAttribPointer(locUV, 2, gl.FLOAT, false, stride, 24);
+    gl.drawArrays(gl.TRIANGLES, 0, b.count);
+  }
+}
+
+function drawLineBuffer(key, mvp) {
+  const b = buffers[key];
+  if (!gl || !b || b.count === 0) return;
+  gl.useProgram(progLine);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progLine, "uMVP"), false, mvp);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+  const stride = 7 * 4;
+  const locPos = gl.getAttribLocation(progLine, "aPos");
+  const locCol = gl.getAttribLocation(progLine, "aColor");
+  gl.enableVertexAttribArray(locPos);
+  gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(locCol);
+  gl.vertexAttribPointer(locCol, 4, gl.FLOAT, false, stride, 12);
+  gl.drawArrays(gl.LINES, 0, b.count);
+}
+
+// ---------------------------------------------------------------------------
+// 2D Overlay HUD (Crisp Markers, Saved + Ghost Pin, Crosshair, Triad, Scale Bar)
+// ---------------------------------------------------------------------------
+function drawOverlay(mvp, w, h) {
+  const ctx = hudCtx;
+  ctx.clearRect(0, 0, w, h);
+  const sc = state.scene;
+  if (!sc) return;
+
+  // Payload checkpoints
+  if (state.layers.track && sc.payload_track) {
+    for (let i = 0; i < sc.payload_track.length; i++) {
+      const node = sc.payload_track[i];
+      if (!node.is_checkpoint && i !== 0 && i !== sc.payload_track.length - 1) continue;
+      const sp = projectToScreen([node.origin[0], node.origin[1], node.origin[2] + 22], mvp, w, h);
+      if (!sp) continue;
+      ctx.fillStyle = "#eab308";
+      ctx.strokeStyle = "#18212a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Control Point labels
+  if (state.layers.spawns) {
+    for (const e of sc.entities || []) {
+      if (e.classname !== "team_control_point") continue;
+      const sp = projectToScreen([e.origin[0], e.origin[1], e.origin[2] + 44], mvp, w, h);
+      if (!sp) continue;
+      drawBadge(ctx, sp.x, sp.y, e.properties.point_printname || e.targetname || "CP", "#d99326", "#18212a");
+    }
+  }
+
+  // Saved Agent Pins
+  if (state.layers.pins) {
+    state.pins.forEach((pin, idx) => {
+      const sp = projectToScreen([pin.pos[0], pin.pos[1], pin.pos[2] + 24], mvp, w, h);
+      if (!sp) return;
+      ctx.fillStyle = "#0284c7";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "700 11px 'Cascadia Mono', Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(idx + 1), sp.x, sp.y + 0.5);
+    });
+  }
+
+  // Ghost Pin HUD marker (live hover preview while creating a pin, or locked pending pin)
+  const ghostPt = state.pinMode ? (state.ghostPinPos || state.pendingPinPos) : state.pendingPinPos;
+  if (ghostPt) {
+    const sp = projectToScreen([ghostPt[0], ghostPt[1], ghostPt[2] + 74], mvp, w, h);
+    if (sp) {
+      const lbl = state.pinMode
+        ? `Ghost pin (${Math.round(ghostPt[0])}, ${Math.round(ghostPt[1])}, ${Math.round(ghostPt[2])})`
+        : `New pin (${Math.round(ghostPt[0])}, ${Math.round(ghostPt[1])}, ${Math.round(ghostPt[2])})`;
+      drawBadge(ctx, sp.x, sp.y - 16, lbl, "rgba(2, 132, 199, 0.92)", "#ffffff");
+    }
+  }
+
+  // Center crosshair when mouse is captured in Fly Cam
+  if (state.mode === "fly" && isPointerLocked()) {
+    const cx = w * 0.5, cy = h * 0.5;
+    ctx.strokeStyle = "rgba(248, 250, 252, 0.78)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy); ctx.lineTo(cx - 2, cy);
+    ctx.moveTo(cx + 2, cy); ctx.lineTo(cx + 7, cy);
+    ctx.moveTo(cx, cy - 7); ctx.lineTo(cx, cy - 2);
+    ctx.moveTo(cx, cy + 2); ctx.lineTo(cx, cy + 7);
+    ctx.stroke();
+  }
+
+  drawAxisTriad(ctx, 42, h - 54);
+  drawScaleBar(ctx, mvp, w, h);
+}
+
+function drawBadge(ctx, x, y, text, bg, fg) {
+  ctx.font = "600 11px 'Cascadia Mono', Consolas, monospace";
+  const tw = ctx.measureText(text).width;
+  const padX = 6, bh = 18;
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(x - tw/2 - padX, y - bh/2, tw + padX*2, bh, 3);
+  ctx.fill();
+  ctx.fillStyle = fg;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y + 0.5);
+}
+
+function drawAxisTriad(ctx, cx, cy) {
+  const { eye, target, up } = getCameraVectors();
+  const view = lookAtMat4(eye, target, up);
+  const axes = [
+    { v: [1,0,0], label: "+X", col: "#ef4444" },
+    { v: [0,1,0], label: "+Y", col: "#22c55e" },
+    { v: [0,0,1], label: "+Z", col: "#38bdf8" },
+  ];
+  const r = 24;
+  ctx.lineWidth = 2;
+  ctx.font = "700 10.5px 'Cascadia Mono', Consolas, monospace";
+  for (const ax of axes) {
+    const vx = view[0]*ax.v[0] + view[4]*ax.v[1] + view[8]*ax.v[2];
+    const vy = view[1]*ax.v[0] + view[5]*ax.v[1] + view[9]*ax.v[2];
+    const ex = cx + vx * r;
+    const ey = cy - vy * r;
+    ctx.strokeStyle = ax.col;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.fillStyle = ax.col;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(ax.label, cx + vx * (r + 11), cy - vy * (r + 11));
+  }
+}
+
+function drawScaleBar(ctx, mvp, w, h) {
+  let t = state.cam.target;
+  if (state.mode === "fly") {
+    const { fwd } = getFlyBasis();
+    t = add3(state.cam.flyPos, scale3(fwd, 512));
+  }
+  const p0 = projectToScreen(t, mvp, w, h);
+  const p1 = projectToScreen([t[0] + 256, t[1], t[2]], mvp, w, h);
+  if (!p0 || !p1) return;
+  let hu = 256;
+  let px = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+  if (px < 40) { hu = 512; px *= 2; }
+  if (px < 40) { hu = 1024; px *= 2; }
+  if (px > 180) { hu = 128; px *= 0.5; }
+  px = Math.max(36, Math.min(180, px));
+  const x1 = w - 16, x0 = x1 - px, y = h - 18;
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x0, y - 4); ctx.lineTo(x0, y); ctx.lineTo(x1, y); ctx.lineTo(x1, y - 4);
+  ctx.stroke();
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "600 11px 'Cascadia Mono', Consolas, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.fillText(`${hu} HU`, (x0 + x1) * 0.5, y - 5);
+}
+
+// ---------------------------------------------------------------------------
+// Main Render Loop
+// ---------------------------------------------------------------------------
+let viewportW = 800, viewportH = 600;
+function resizeViewports() {
+  const wrap = document.getElementById("viewportWrap");
+  const rect = wrap.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  viewportW = Math.max(1, Math.floor(rect.width));
+  viewportH = Math.max(1, Math.floor(rect.height));
+  glCanvas.width = Math.floor(viewportW * dpr);
+  glCanvas.height = Math.floor(viewportH * dpr);
+  hudCanvas.width = Math.floor(viewportW * dpr);
+  hudCanvas.height = Math.floor(viewportH * dpr);
+  hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (gl) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+}
+
+let lastFrameNow = performance.now();
+const keysDown = new Set();
+
+function stepFlyCam(dt) {
+  if (state.mode !== "fly" || keysDown.size === 0) return;
+  state.cam.anim = null;
+  const { fwd, right } = getFlyBasis();
+  let move = [0, 0, 0];
+  if (keysDown.has("w") || keysDown.has("arrowup")) move = add3(move, fwd);
+  if (keysDown.has("s") || keysDown.has("arrowdown")) move = sub3(move, fwd);
+  if (keysDown.has("d") || keysDown.has("arrowright")) move = add3(move, right);
+  if (keysDown.has("a") || keysDown.has("arrowleft")) move = sub3(move, right);
+  if (keysDown.has("e") || keysDown.has(" ")) move = add3(move, [0, 0, 1]);
+  if (keysDown.has("q") || keysDown.has("c")) move = sub3(move, [0, 0, 1]);
+  const mag = Math.hypot(move[0], move[1], move[2]);
+  if (mag < 1e-4) return;
+  let speed = state.cam.flySpeed;
+  if (keysDown.has("shift")) speed *= 2.5;
+  if (keysDown.has("alt")) speed *= 0.35;
+  state.cam.flyPos = add3(state.cam.flyPos, scale3(move, (speed * dt) / mag));
+}
+
+function stepCameraAnim(now) {
+  const a = state.cam.anim;
+  if (!a) return;
+  const t = Math.min(1, (now - a.t0) / a.dur);
+  const e = 1 - Math.pow(1 - t, 3);
+  if (a.flyAnim) {
+    state.cam.flyPos = [
+      a.from.flyPos[0] + (a.to.flyPos[0] - a.from.flyPos[0]) * e,
+      a.from.flyPos[1] + (a.to.flyPos[1] - a.from.flyPos[1]) * e,
+      a.from.flyPos[2] + (a.to.flyPos[2] - a.from.flyPos[2]) * e,
+    ];
+    let dyaw = ((a.to.flyYaw - a.from.flyYaw + 540) % 360) - 180;
+    state.cam.flyYaw = a.from.flyYaw + dyaw * e;
+    state.cam.flyPitch = a.from.flyPitch + (a.to.flyPitch - a.from.flyPitch) * e;
+  } else {
+    state.cam.target = [
+      a.from.target[0] + (a.to.target[0] - a.from.target[0]) * e,
+      a.from.target[1] + (a.to.target[1] - a.from.target[1]) * e,
+      a.from.target[2] + (a.to.target[2] - a.from.target[2]) * e,
+    ];
+    state.cam.dist = a.from.dist + (a.to.dist - a.from.dist) * e;
+    state.cam.yaw = a.from.yaw + (a.to.yaw - a.from.yaw) * e;
+    state.cam.pitch = a.from.pitch + (a.to.pitch - a.from.pitch) * e;
+  }
+  if (t >= 1) state.cam.anim = null;
+}
+
+function renderFrame(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameNow) / 1000));
+  lastFrameNow = now;
+  stepCameraAnim(now);
+  stepFlyCam(dt);
+  const { mvp } = computeMVP(viewportW, viewportH);
+
+  if (gl) {
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.depthMask(true);
+
+    const useTex = state.renderMode === "textured" && glTextures.size > 0;
+    if (state.layers.brushes) {
+      if (useTex) {
+        drawTexBatches(worldTexBatches, mvp, true);
+        drawTriBuffer("worldTexFallback", mvp, true);
+      } else {
+        drawTriBuffer("worldTris", mvp, true);
+        drawLineBuffer("worldEdges", mvp);
+      }
+    }
+    if (state.layers.props) {
+      if (useTex) {
+        drawTexBatches(propTexBatches, mvp, true);
+        drawTriBuffer("propTexFallback", mvp, true);
+      } else {
+        drawTriBuffer("propMeshTris", mvp, true);
+      }
+    }
+    if (state.layers.spawns) {
+      drawTriBuffer("spawnTris", mvp, true);
+    }
+
+    gl.depthMask(false);
+    if (state.layers.nav) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.5, -2.0);
+      drawTriBuffer("navTris", mvp, false);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      drawLineBuffer("navEdges", mvp);
+    }
+    if (state.layers.triggers) {
+      drawTriBuffer("triggerTris", mvp, false);
+      drawLineBuffer("triggerEdges", mvp);
+    }
+    if (state.layers.skybox) {
+      drawTriBuffer("skyTris", mvp, false);
+      drawLineBuffer("skyEdges", mvp);
+    }
+    if (state.layers.track) drawLineBuffer("trackLines", mvp);
+
+    // 3D Selection wireframe bounding box + Ghost Pin
+    drawLineBuffer("selLines", mvp);
+    drawTriBuffer("ghostPinTris", mvp, true);
+    drawLineBuffer("ghostPinLines", mvp);
+    gl.depthMask(true);
+  }
+
+  drawOverlay(mvp, viewportW, viewportH);
+
+  state.frameCount++;
+  if (now - state.fpsTime >= 600) {
+    state.fps = Math.round(state.frameCount * 1000 / (now - state.fpsTime));
+    state.frameCount = 0;
+    state.fpsTime = now;
+    document.getElementById("stFps").textContent = `${state.fps} fps`;
+  }
+  updateStatusBar();
+  requestAnimationFrame(renderFrame);
+}
+
+// ---------------------------------------------------------------------------
+// Exact 3D Ray-Surface Intersection (World Brushes, BSP Displacements & 3D Props)
+// ---------------------------------------------------------------------------
+function invertMat4(m) {
+  const inv = new Float32Array(16);
+  inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+  inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+  inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+  inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+  inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+  inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+  inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+  inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+  inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+  inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+  inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+  inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+  inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+  inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+  inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+  inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+  const det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+  if (Math.abs(det) < 1e-10) return null;
+  const invDet = 1 / det;
+  for (let i = 0; i < 16; i++) inv[i] *= invDet;
+  return inv;
+}
+
+function unproject(inv, nx, ny, nz) {
+  const c = transformPoint4(inv, [nx, ny, nz]);
+  const w = Math.abs(c[3]) > 1e-7 ? c[3] : 1;
+  return [c[0]/w, c[1]/w, c[2]/w];
+}
+
+function screenRay(sx, sy) {
+  const { mvp } = computeMVP(viewportW, viewportH);
+  const inv = invertMat4(mvp);
+  if (!inv) return null;
+  const nx = (sx / viewportW) * 2 - 1;
+  const ny = 1 - (sy / viewportH) * 2;
+  const pNear = unproject(inv, nx, ny, -1);
+  const pFar = unproject(inv, nx, ny, 1);
+  const d = sub3(pFar, pNear);
+  const mag = Math.hypot(d[0], d[1], d[2]);
+  if (mag < 1e-6) return null;
+  return { orig: pNear, dir: [d[0]/mag, d[1]/mag, d[2]/mag], mvp };
+}
+
+function rayHitsAABB(orig, dir, minB, maxB, maxT) {
+  let tmin = 0.0;
+  let tmax = maxT;
+  for (let a = 0; a < 3; a++) {
+    const da = dir[a];
+    if (Math.abs(da) < 1e-8) {
+      if (orig[a] < minB[a] || orig[a] > maxB[a]) return false;
+    } else {
+      const invD = 1.0 / da;
+      let t1 = (minB[a] - orig[a]) * invD;
+      let t2 = (maxB[a] - orig[a]) * invD;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
+    }
+  }
+  return true;
+}
+
+// Möller–Trumbore ray vs triangle intersection (returns t > 0 or -1)
+function rayHitTriangle(ox, oy, oz, dx, dy, dz, ax, ay, az, bx, by, bz, cx, cy, cz) {
+  const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+  const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+  const px = dy * e2z - dz * e2y;
+  const py = dz * e2x - dx * e2z;
+  const pz = dx * e2y - dy * e2x;
+  const det = e1x * px + e1y * py + e1z * pz;
+  if (Math.abs(det) < 1e-7) return -1;
+  const invDet = 1.0 / det;
+  const tx = ox - ax, ty = oy - ay, tz = oz - az;
+  const u = (tx * px + ty * py + tz * pz) * invDet;
+  if (u < 0.0 || u > 1.0) return -1;
+  const qx = ty * e1z - tz * e1y;
+  const qy = tz * e1x - tx * e1z;
+  const qz = tx * e1y - ty * e1x;
+  const v = (dx * qx + dy * qy + dz * qz) * invDet;
+  if (v < 0.0 || u + v > 1.0) return -1;
+  const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+  return t > 0.01 ? t : -1;
+}
+
+function triFaceNormalFacingRay(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz) {
+  const n = norm3(cross3([bx - ax, by - ay, bz - az], [cx - ax, cy - ay, cz - az]));
+  return dot3(n, [dx, dy, dz]) > 0 ? [-n[0], -n[1], -n[2]] : n;
+}
+
+// Exact nearest 3D surface raycast across world brushes, BSP geometry, 3D props,
+// visible spawns/pickups/objectives, and visible nav quads (strict nearest-t depth occlusion)
+function raycastSurface(sx, sy, { includeMarkers = true } = {}) {
+  const ray = screenRay(sx, sy);
+  if (!ray) return null;
+  const [ox, oy, oz] = ray.orig;
+  const [dx, dy, dz] = ray.dir;
+  let bestT = 40000;
+  let bestHit = null;
+
+  // 1. Solid world brushes & BSP faces/displacements
+  if (state.layers.brushes) {
+    for (let c = 0; c < worldRayChunks.length; c++) {
+      const ch = worldRayChunks[c];
+      if (!rayHitsAABB(ray.orig, ray.dir, ch.min, ch.max, bestT)) continue;
+      const tris = ch.tris;
+      const len = tris.length;
+      for (let i = 0; i < len; i += 9) {
+        const t = rayHitTriangle(
+          ox, oy, oz, dx, dy, dz,
+          tris[i], tris[i+1], tris[i+2],
+          tris[i+3], tris[i+4], tris[i+5],
+          tris[i+6], tris[i+7], tris[i+8],
+        );
+        if (t > 0 && t < bestT) {
+          bestT = t;
+          const b = ch.brushes[i / 9];
+          const n = triFaceNormalFacingRay(
+            tris[i], tris[i+1], tris[i+2],
+            tris[i+3], tris[i+4], tris[i+5],
+            tris[i+6], tris[i+7], tris[i+8],
+            dx, dy, dz,
+          );
+          bestHit = {
+            t,
+            pos: [ox + dx*t, oy + dy*t, oz + dz*t],
+            normal: n,
+            type: b ? "brush" : "world",
+            data: b,
+            label: b ? `${b.label} (${b.material})` : "World surface",
+          };
+        }
+      }
+    }
+  }
+
+  // 2. 3D Prop meshes
+  if (state.layers.props) {
+    for (let p = 0; p < propRayItems.length; p++) {
+      const item = propRayItems[p];
+      if (!rayHitsAABB(ray.orig, ray.dir, item.min, item.max, bestT)) continue;
+      const tris = item.tris;
+      const len = tris.length;
+      for (let i = 0; i < len; i += 9) {
+        const t = rayHitTriangle(
+          ox, oy, oz, dx, dy, dz,
+          tris[i], tris[i+1], tris[i+2],
+          tris[i+3], tris[i+4], tris[i+5],
+          tris[i+6], tris[i+7], tris[i+8],
+        );
+        if (t > 0 && t < bestT) {
+          bestT = t;
+          const ent = item.entity;
+          const n = triFaceNormalFacingRay(
+            tris[i], tris[i+1], tris[i+2],
+            tris[i+3], tris[i+4], tris[i+5],
+            tris[i+6], tris[i+7], tris[i+8],
+            dx, dy, dz,
+          );
+          bestHit = {
+            t,
+            pos: [ox + dx*t, oy + dy*t, oz + dz*t],
+            normal: n,
+            type: "entity",
+            data: ent,
+            label: `${ent.classname}${ent.model ? ` (${ent.model.split("/").pop()})` : ""}`,
+          };
+        }
+      }
+    }
+  }
+
+  // 3. Visible spawns, pickups & objectives (exact 3D box depth test so walls occlude them)
+  if (includeMarkers && state.layers.spawns) {
+    for (let m = 0; m < markerRayItems.length; m++) {
+      const item = markerRayItems[m];
+      if (!rayHitsAABB(ray.orig, ray.dir, item.min, item.max, bestT)) continue;
+      const tris = item.tris;
+      const len = tris.length;
+      for (let i = 0; i < len; i += 9) {
+        const t = rayHitTriangle(
+          ox, oy, oz, dx, dy, dz,
+          tris[i], tris[i+1], tris[i+2],
+          tris[i+3], tris[i+4], tris[i+5],
+          tris[i+6], tris[i+7], tris[i+8],
+        );
+        if (t > 0 && t < bestT) {
+          bestT = t;
+          const ent = item.entity;
+          bestHit = {
+            t,
+            pos: [ox + dx*t, oy + dy*t, oz + dz*t],
+            normal: [0, 0, 1],
+            type: "entity",
+            data: ent,
+            label: `${ent.classname}${ent.targetname ? ` (${ent.targetname})` : ""}`,
+          };
+        }
+      }
+    }
+  }
+
+  // 3b. Visible brush entities (doors, triggers, respawnrooms) & clip volumes
+  if (state.layers.triggers) {
+    for (let ti = 0; ti < triggerRayItems.length; ti++) {
+      const item = triggerRayItems[ti];
+      if (!rayHitsAABB(ray.orig, ray.dir, item.min, item.max, bestT)) continue;
+      const tris = item.tris;
+      const len = tris.length;
+      for (let i = 0; i < len; i += 9) {
+        const t = rayHitTriangle(
+          ox, oy, oz, dx, dy, dz,
+          tris[i], tris[i+1], tris[i+2],
+          tris[i+3], tris[i+4], tris[i+5],
+          tris[i+6], tris[i+7], tris[i+8],
+        );
+        if (t > 0 && t < bestT) {
+          bestT = t;
+          const n = triFaceNormalFacingRay(
+            tris[i], tris[i+1], tris[i+2],
+            tris[i+3], tris[i+4], tris[i+5],
+            tris[i+6], tris[i+7], tris[i+8],
+            dx, dy, dz,
+          );
+          bestHit = {
+            t,
+            pos: [ox + dx*t, oy + dy*t, oz + dz*t],
+            normal: n,
+            type: item.type,
+            data: item.data,
+            label: item.label,
+          };
+        }
+      }
+    }
+  }
+
+  // 4. Visible Nav quads (occluded by nearer walls/props)
+  const sc = state.scene;
+  if (state.layers.nav && sc && sc.nav && sc.nav.areas) {
+    for (const a of sc.nav.areas) {
+      const c = a.corners;
+      const t1 = rayHitTriangle(ox, oy, oz, dx, dy, dz, c[0][0], c[0][1], c[0][2]+2, c[1][0], c[1][1], c[1][2]+2, c[2][0], c[2][1], c[2][2]+2);
+      const t2 = rayHitTriangle(ox, oy, oz, dx, dy, dz, c[0][0], c[0][1], c[0][2]+2, c[2][0], c[2][1], c[2][2]+2, c[3][0], c[3][1], c[3][2]+2);
+      const t = (t1 > 0 && t2 > 0) ? Math.min(t1, t2) : (t1 > 0 ? t1 : t2);
+      if (t > 0 && t < bestT - 1.0) {
+        bestT = t;
+        bestHit = {
+          t,
+          pos: [ox + dx*t, oy + dy*t, oz + dz*t],
+          normal: [0, 0, 1],
+          type: "nav",
+          data: a,
+          label: `Nav #${a.id} (${a.attributes.join(", ") || "walkable"})`,
+        };
+      }
+    }
+  }
+
+  return bestHit;
+}
+
+function screenToFloorFallback(sx, sy) {
+  const ray = screenRay(sx, sy);
+  if (!ray) return state.cam.target;
+  const zPlane = state.scene ? (state.scene.bounds.min[2] + state.scene.bounds.max[2]) * 0.25 : 0;
+  if (Math.abs(ray.dir[2]) < 1e-5) return [ray.orig[0], ray.orig[1], zPlane];
+  const t = (zPlane - ray.orig[2]) / ray.dir[2];
+  return t > 0 ? add3(ray.orig, scale3(ray.dir, t)) : state.cam.target;
+}
+
+function pickAt(sx, sy) {
+  const sc = state.scene;
+  if (!sc) return null;
+  const { mvp } = computeMVP(viewportW, viewportH);
+
+  // 1. Saved pins (HUD markers drawn on top; pick nearest to camera if overlapping)
+  if (state.layers.pins) {
+    let bestPin = null, bestZ = Infinity;
+    for (const pin of state.pins) {
+      const sp = projectToScreen([pin.pos[0], pin.pos[1], pin.pos[2] + 24], mvp, viewportW, viewportH);
+      if (sp && Math.hypot(sp.x - sx, sp.y - sy) <= 14 && sp.ndcZ < bestZ) {
+        bestZ = sp.ndcZ;
+        bestPin = { type: "pin", id: pin.id, data: pin, pos: pin.pos, label: `Pin: ${pin.text || pin.id}` };
+      }
+    }
+    if (bestPin) return bestPin;
+  }
+
+  // 2. Exact depth-tested 3D surface raycast (world brushes, BSP faces/displacements, 3D props, spawns/pickups/objectives, visible nav quads)
+  const hit = raycastSurface(sx, sy, { includeMarkers: true });
+  if (hit) {
+    if (hit.type === "nav") return { type: "nav", id: hit.data.id, data: hit.data, pos: hit.pos, label: hit.label };
+    if (hit.type === "entity") return { type: "entity", id: hit.data.id, data: hit.data, pos: hit.pos, label: hit.label };
+    if (hit.type === "brush") return { type: "brush", id: hit.data.id, data: hit.data, pos: hit.pos, label: hit.label };
+    return { type: "surface", id: "world_surface", data: { pos: hit.pos }, pos: hit.pos, label: `Surface (${Math.round(hit.pos[0])}, ${Math.round(hit.pos[1])}, ${Math.round(hit.pos[2])})` };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Camera Controls & Pointer Lock Interaction
+// ---------------------------------------------------------------------------
+let dragState = null;
+function isPointerLocked() {
+  return document.pointerLockElement === hudCanvas;
+}
+function requestFlyLock() {
+  if (!hudCanvas.requestPointerLock || isPointerLocked()) return;
+  try {
+    const res = hudCanvas.requestPointerLock();
+    if (res && typeof res.catch === "function") res.catch(() => {});
+  } catch (_e) {}
+}
+function releaseFlyLock() {
+  if (isPointerLocked() && document.exitPointerLock) {
+    try { document.exitPointerLock(); } catch (_e) {}
+  }
+}
+function updateFlyChip() {
+  const chip = document.getElementById("flyChip");
+  if (!chip) return;
+  chip.classList.toggle("hidden", state.mode !== "fly");
+  chip.textContent = isPointerLocked()
+    ? "Fly cam (mouse captured) · WASD move · Q/E vertical · Scroll speed · Esc or Right-click to release"
+    : "Fly cam · Click viewport to capture mouse · WASD move · Q/E vertical";
+}
+document.addEventListener("pointerlockchange", () => {
+  if (!isPointerLocked()) {
+    dragState = null;
+    hudCanvas.classList.remove("dragging");
+  }
+  updateFlyChip();
+});
+
+document.getElementById("viewportWrap").addEventListener("contextmenu", e => e.preventDefault());
+window.addEventListener("contextmenu", e => {
+  if (!e.defaultPrevented) {
+    keysDown.clear();
+    dragState = null;
+    hudCanvas.classList.remove("dragging");
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    releaseFlyLock();
+    keysDown.clear();
+    dragState = null;
+    hudCanvas.classList.remove("dragging");
+  }
+});
+
+hudCanvas.addEventListener("mousedown", e => {
+  if (state.mode === "fly" && !state.pinMode) {
+    if (isPointerLocked()) {
+      if (e.button === 2) {
+        releaseFlyLock();
+        return;
+      }
+      if (e.button === 0) {
+        const hit = pickAt(viewportW * 0.5, viewportH * 0.5);
+        if (hit && hit.type !== "surface") selectObject(hit);
+      }
+      return;
+    }
+    if (e.button === 0) {
+      requestFlyLock();
+    }
+  }
+  const rect = hudCanvas.getBoundingClientRect();
+  dragState = {
+    x0: e.clientX,
+    y0: e.clientY,
+    lx: e.clientX,
+    ly: e.clientY,
+    sx: e.clientX - rect.left,
+    sy: e.clientY - rect.top,
+    btn: e.button,
+    shift: e.shiftKey,
+    moved: false,
+  };
+  hudCanvas.classList.add("dragging");
+});
+
+let lastSurfaceHoverMs = 0;
+window.addEventListener("mousemove", e => {
+  if (state.mode === "fly" && isPointerLocked()) {
+    const dx = Math.max(-120, Math.min(120, e.movementX || 0));
+    const dy = Math.max(-120, Math.min(120, e.movementY || 0));
+    state.cam.anim = null;
+    state.cam.flyYaw -= dx * 0.16;
+    state.cam.flyPitch = Math.max(-89, Math.min(89, state.cam.flyPitch - dy * 0.16));
+    return;
+  }
+
+  const rect = hudCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+
+  if (dragState) {
+    const dx = e.clientX - dragState.lx;
+    const dy = e.clientY - dragState.ly;
+    dragState.lx = e.clientX;
+    dragState.ly = e.clientY;
+    if (Math.hypot(e.clientX - dragState.x0, e.clientY - dragState.y0) > 4) dragState.moved = true;
+    state.cam.anim = null;
+
+    if (state.mode === "fly") {
+      state.cam.flyYaw -= dx * 0.28;
+      state.cam.flyPitch = Math.max(-89, Math.min(89, state.cam.flyPitch - dy * 0.25));
+      return;
+    }
+
+    // 2D Top-Down pan
+    const panScale = state.cam.dist / Math.max(viewportH, 300);
+    state.cam.target[0] -= dx * panScale * 1.1;
+    state.cam.target[1] += dy * panScale * 1.1;
+    return;
+  }
+
+  if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+    const now = performance.now();
+    // Throttle heavy triangle raycast slightly to keep mousemove silky at 60fps on huge BSPs
+    if (now - lastSurfaceHoverMs >= 24) {
+      lastSurfaceHoverMs = now;
+      const surf = raycastSurface(sx, sy, { includeMarkers: !state.pinMode });
+      const pt = surf
+        ? (state.pinMode && surf.normal ? add3(surf.pos, scale3(surf.normal, 2.0)) : surf.pos)
+        : screenToFloorFallback(sx, sy);
+      state.cursorWorld = pt;
+
+      if (state.pinMode) {
+        state.ghostPinPos = pt;
+        rebuildGhostPinBuffer();
+      }
+
+      const pill = document.getElementById("hoverPill");
+      if (surf) {
+        pill.textContent = state.pinMode
+          ? `Pin on ${surf.label} · (${Math.round(pt[0])}, ${Math.round(pt[1])}, ${Math.round(pt[2])}) HU`
+          : surf.label;
+        pill.classList.remove("hidden");
+      } else {
+        pill.classList.add("hidden");
+      }
+    }
+  } else if (state.pinMode && state.ghostPinPos) {
+    state.ghostPinPos = null;
+    rebuildGhostPinBuffer();
+  }
+});
+
+window.addEventListener("mouseup", e => {
+  if (!dragState) return;
+  const wasClick = !dragState.moved && dragState.btn === 0;
+  const sx = dragState.sx, sy = dragState.sy;
+  dragState = null;
+  hudCanvas.classList.remove("dragging");
+  if (!wasClick) return;
+
+  if (state.pinMode) {
+    const surf = raycastSurface(sx, sy, { includeMarkers: false });
+    const pos = surf
+      ? (surf.normal ? add3(surf.pos, scale3(surf.normal, 2.0)) : surf.pos)
+      : screenToFloorFallback(sx, sy);
+    const ctxLabel = surf ? surf.label : "Viewport point";
+    state.ghostPinPos = null;
+    openPinComposer(pos, ctxLabel);
+    setPinMode(false);
+    return;
+  }
+
+  const hit = pickAt(sx, sy);
+  if (hit && hit.type !== "surface") {
+    selectObject(hit);
+  } else {
+    state.selected = null;
+    rebuildSelectionBuffer();
+    renderInspectTab();
+  }
+});
+
+hudCanvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  state.cam.anim = null;
+  if (state.mode === "fly") {
+    const mult = e.deltaY < 0 ? 1.15 : 0.87;
+    state.cam.flySpeed = Math.round(Math.max(80, Math.min(3200, state.cam.flySpeed * mult)));
+    showToast(`Fly speed: ${state.cam.flySpeed} HU/s`);
+    return;
+  }
+  const factor = e.deltaY > 0 ? 1.14 : 0.88;
+  state.cam.dist = Math.max(120, Math.min(18000, state.cam.dist * factor));
+}, { passive: false });
+
+window.addEventListener("keyup", e => {
+  keysDown.delete(e.key.toLowerCase());
+});
+window.addEventListener("blur", () => {
+  keysDown.clear();
+  dragState = null;
+  hudCanvas.classList.remove("dragging");
+});
+
+window.addEventListener("keydown", e => {
+  if (e.target && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (["w", "a", "s", "d", "q", "e", "c", " ", "shift", "alt", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+    if (state.mode === "fly") {
+      if (k === " ") e.preventDefault();
+      keysDown.add(k);
+      return;
+    }
+  }
+  if (k === "f") { setViewMode("fly"); }
+  else if (k === "p") { setViewMode(state.mode === "2d" ? "fly" : "2d"); }
+  else if (k === "t") { setRenderMode(state.renderMode === "textured" ? "shaded" : "textured"); }
+  else if (k === "n") {
+    setPinMode(!state.pinMode);
+  } else if (k === "r") {
+    if (state.scene && state.scene.camera_presets && state.scene.camera_presets[0]) {
+      applyPreset(state.scene.camera_presets[0]);
+    }
+  } else if (k === "escape") {
+    setPinMode(false);
+    state.pendingPinPos = null;
+    state.ghostPinPos = null;
+    rebuildGhostPinBuffer();
+    state.selected = null;
+    rebuildSelectionBuffer();
+    renderInspectTab();
+  } else if (k >= "1" && k <= "5") {
+    const idx = parseInt(k, 10) - 1;
+    if (state.scene && state.scene.camera_presets && state.scene.camera_presets[idx]) {
+      applyPreset(state.scene.camera_presets[idx]);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// UI Controls & Panels
+// ---------------------------------------------------------------------------
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove("show"), 2000);
+}
+
+function copyText(text, toastMsg = "Copied to clipboard") {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => showToast(toastMsg)).catch(() => showToast("Copy failed"));
+  } else {
+    showToast(toastMsg);
+  }
+}
+
+function setViewMode(mode) {
+  const next = mode === "2d" ? "2d" : "fly";
+  const prev = state.mode;
+  if (next === prev) return;
+  if (next === "fly" && prev !== "fly") {
+    syncFlyFromTarget();
+  } else if (prev === "fly" && next !== "fly") {
+    releaseFlyLock();
+    syncTargetFromFly();
+    keysDown.clear();
+  }
+  state.mode = next;
+  document.getElementById("btnModeFly").classList.toggle("active", next === "fly");
+  document.getElementById("btnMode2d").classList.toggle("active", next === "2d");
+  updateFlyChip();
+}
+
+function setRenderMode(mode, { silent = false } = {}) {
+  const next = mode === "textured" ? "textured" : "shaded";
+  if (next === "textured" && state.scene && glTextures.size === 0) {
+    if (!silent) showToast("No in-game VTF textures loaded for this scene");
+    return;
+  }
+  state.renderMode = next;
+  document.getElementById("btnRenderShaded").classList.toggle("active", next === "shaded");
+  document.getElementById("btnRenderTex").classList.toggle("active", next === "textured");
+  if (!silent) {
+    showToast(next === "textured" ? `Textured mode (${glTextures.size} TF2 VTFs)` : "Shaded mode");
+  }
+}
+
+function setPinMode(active) {
+  if (active) releaseFlyLock();
+  state.pinMode = active;
+  if (!active) state.ghostPinPos = null;
+  document.getElementById("btnPinMode").classList.toggle("pin-active", active);
+  document.getElementById("pinModeChip").classList.toggle("hidden", !active);
+  hudCanvas.classList.toggle("pin-cursor", active);
+  rebuildGhostPinBuffer();
+  renderPinsTab();
+}
+
+function animateCameraTo(target, dist, yaw = state.cam.yaw, pitch = state.cam.pitch, mode = "fly") {
+  const targetMode = mode === "2d" ? "2d" : "fly";
+  setViewMode(targetMode);
+  const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (targetMode === "fly") {
+    const yr = yaw * Math.PI / 180;
+    const pr = Math.max(4, Math.min(88, pitch)) * Math.PI / 180;
+    const cp = Math.cos(pr);
+    const toPos = [
+      target[0] + dist * cp * Math.cos(yr),
+      target[1] + dist * cp * Math.sin(yr),
+      target[2] + dist * Math.sin(pr),
+    ];
+    const dir = norm3(sub3(target, toPos));
+    const toYaw = Math.atan2(dir[1], dir[0]) * 180 / Math.PI;
+    const toPitch = Math.asin(Math.max(-0.999, Math.min(0.999, dir[2]))) * 180 / Math.PI;
+    state.cam.target = [...target];
+    state.cam.dist = dist;
+    state.cam.yaw = yaw;
+    state.cam.pitch = pitch;
+    if (reduced) {
+      state.cam.flyPos = toPos;
+      state.cam.flyYaw = toYaw;
+      state.cam.flyPitch = toPitch;
+      state.cam.anim = null;
+      return;
+    }
+    state.cam.anim = {
+      t0: performance.now(),
+      dur: 320,
+      flyAnim: true,
+      from: { flyPos: [...state.cam.flyPos], flyYaw: state.cam.flyYaw, flyPitch: state.cam.flyPitch },
+      to: { flyPos: toPos, flyYaw: toYaw, flyPitch: toPitch },
+    };
+    return;
+  }
+
+  if (reduced) {
+    state.cam.target = [...target];
+    state.cam.dist = dist;
+    state.cam.yaw = yaw;
+    state.cam.pitch = pitch;
+    state.cam.anim = null;
+    return;
+  }
+  state.cam.anim = {
+    t0: performance.now(),
+    dur: 320,
+    flyAnim: false,
+    from: { target: [...state.cam.target], dist: state.cam.dist, yaw: state.cam.yaw, pitch: state.cam.pitch },
+    to: { target: [...target], dist, yaw, pitch },
+  };
+}
+
+function applyPreset(p) {
+  if (p.fly_pos) {
+    state.cam.anim = null;
+    state.mode = "fly";
+    state.cam.flyPos = [...p.fly_pos];
+    state.cam.flyYaw = p.fly_yaw !== undefined ? p.fly_yaw : 0;
+    state.cam.flyPitch = p.fly_pitch !== undefined ? p.fly_pitch : -4;
+    state.cam.target = [...p.target];
+    state.cam.dist = p.dist || 420;
+    document.getElementById("btnModeFly").classList.add("active");
+    document.getElementById("btnMode2d").classList.remove("active");
+    updateFlyChip();
+    return;
+  }
+  animateCameraTo(p.target, p.dist, p.yaw, p.pitch, p.mode === "2d" ? "2d" : "fly");
+}
+
+function captureCameraPose() {
+  if (state.mode === "2d") {
+    return {
+      mode: "2d",
+      target: state.cam.target.map(v => Math.round(v * 10) / 10),
+      dist: Math.round(state.cam.dist * 10) / 10,
+    };
+  }
+  return {
+    mode: "fly",
+    pos: state.cam.flyPos.map(v => Math.round(v * 10) / 10),
+    yaw: Math.round(state.cam.flyYaw * 10) / 10,
+    pitch: Math.round(state.cam.flyPitch * 10) / 10,
+  };
+}
+
+function applyCameraPose(cam, { animate = false } = {}) {
+  if (!cam) return;
+  if (cam.mode === "2d" && Array.isArray(cam.target) && cam.target.length === 3) {
+    setViewMode("2d");
+    const dist = Number(cam.dist) || 1200;
+    if (!animate) {
+      state.cam.anim = null;
+      state.cam.target = cam.target.map(Number);
+      state.cam.dist = dist;
+    } else {
+      animateCameraTo(cam.target.map(Number), dist, state.cam.yaw, state.cam.pitch, "2d");
+    }
+    return;
+  }
+  if (Array.isArray(cam.pos) && cam.pos.length === 3) {
+    setViewMode("fly");
+    const toPos = cam.pos.map(Number);
+    const toYaw = Number(cam.yaw) || 0;
+    const toPitch = Math.max(-89, Math.min(89, Number(cam.pitch) || 0));
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!animate || reduced) {
+      state.cam.anim = null;
+      state.cam.flyPos = toPos;
+      state.cam.flyYaw = toYaw;
+      state.cam.flyPitch = toPitch;
+    } else {
+      state.cam.anim = {
+        t0: performance.now(),
+        dur: 320,
+        flyAnim: true,
+        from: { flyPos: [...state.cam.flyPos], flyYaw: state.cam.flyYaw, flyPitch: state.cam.flyPitch },
+        to: { flyPos: toPos, flyYaw: toYaw, flyPitch: toPitch },
+      };
+    }
+    updateFlyChip();
+  }
+}
+
+function applyUrlCameraOverride() {
+  const qs = new URLSearchParams(window.location.search);
+  const texParam = qs.get("textured");
+  if (texParam === "1" || texParam === "true") {
+    setRenderMode("textured", { silent: true });
+  }
+  const camParam = qs.get("cam");
+  if (camParam) {
+    const nums = camParam.split(",").map(Number);
+    if (nums.length >= 5 && nums.every(Number.isFinite)) {
+      applyCameraPose({ mode: "fly", pos: [nums[0], nums[1], nums[2]], yaw: nums[3], pitch: nums[4] }, { animate: false });
+      return;
+    }
+  }
+  const lookParam = qs.get("look");
+  if (lookParam) {
+    const nums = lookParam.split(",").map(Number);
+    if (nums.length >= 6 && nums.every(Number.isFinite)) {
+      const eye = [nums[0], nums[1], nums[2]];
+      const tgt = [nums[3], nums[4], nums[5]];
+      const dir = norm3(sub3(tgt, eye));
+      const yaw = Math.atan2(dir[1], dir[0]) * 180 / Math.PI;
+      const pitch = Math.asin(Math.max(-0.999, Math.min(0.999, dir[2]))) * 180 / Math.PI;
+      applyCameraPose({ mode: "fly", pos: eye, yaw, pitch }, { animate: false });
+      return;
+    }
+  }
+  const pinId = qs.get("pin");
+  if (pinId && state.pins.length) {
+    const idx = state.pins.findIndex(p => p.id === pinId);
+    if (idx >= 0) {
+      const pin = state.pins[idx];
+      selectObject({ type: "pin", id: pin.id, data: pin, pos: pin.pos, label: `Pin #${idx + 1}` }, { focus: false });
+      if (pin.camera) {
+        applyCameraPose(pin.camera, { animate: false });
+      } else if (pin.pos) {
+        const eye = [pin.pos[0] + 320, pin.pos[1] - 320, pin.pos[2] + 180];
+        const dir = norm3(sub3(pin.pos, eye));
+        applyCameraPose({
+          mode: "fly",
+          pos: eye,
+          yaw: Math.atan2(dir[1], dir[0]) * 180 / Math.PI,
+          pitch: Math.asin(Math.max(-0.999, Math.min(0.999, dir[2]))) * 180 / Math.PI,
+        }, { animate: false });
+      }
+    }
+  }
+}
+
+function focusSelection() {
+  if (!state.selected || !state.selected.data) return;
+  const d = state.selected.data;
+  if (state.selected.type === "pin" && d.camera) {
+    applyCameraPose(d.camera, { animate: true });
+    return;
+  }
+  const pt = d.pos || d.center || d.origin;
+  if (pt) animateCameraTo(pt, 560, state.cam.yaw, 34, "fly");
+}
+
+function syncOverlayToggleLabel() {
+  const anyOn = state.layers.spawns || state.layers.triggers || state.layers.track || state.layers.nav;
+  document.getElementById("btnToggleOverlays").textContent = anyOn ? "Hide overlays" : "Show overlays";
+}
+
+function clearHiddenSelection() {
+  const sel = state.selected;
+  if (!sel || !sel.data) return;
+  const d = sel.data;
+  let hidden = false;
+  if (sel.type === "brush") {
+    hidden = d.category === "skybox" ? !state.layers.skybox
+      : (d.category === "trigger" || d.category === "clip") ? !state.layers.triggers
+      : !state.layers.brushes;
+  } else if (sel.type === "entity") {
+    if (d.faces && d.faces.length) hidden = !state.layers.triggers;
+    else if (d.category === "prop") hidden = !state.layers.props;
+    else if (["spawn", "pickup", "objective"].includes(d.category)) hidden = !state.layers.spawns;
+    else if (d.category === "trigger") hidden = !state.layers.triggers;
+  } else if (sel.type === "nav") {
+    hidden = !state.layers.nav;
+  } else if (sel.type === "pin") {
+    hidden = !state.layers.pins;
+  }
+  if (hidden) {
+    state.selected = null;
+    rebuildSelectionBuffer();
+    renderInspectTab();
+  }
+}
+
+function buildLayerUI() {
+  const sc = state.scene;
+  const st = sc ? sc.stats : {};
+  const defs = [
+    { key: "brushes", label: "World brushes", color: "#76818c", count: st.world_brush_count || 0 },
+    { key: "skybox", label: "Skybox shell", color: "#475569", count: (st.brush_count || 0) - (st.world_brush_count || 0) },
+    { key: "props", label: "3D Props", color: "#b89674", count: st.prop_count || 0 },
+    { key: "spawns", label: "Spawns & pickups", color: "#c44536", count: (sc ? sc.entities.filter(e => ["spawn","pickup","objective"].includes(e.category)).length : 0) },
+    { key: "triggers", label: "Triggers & rooms", color: "#d97706", count: (sc ? sc.entities.filter(e => e.category === "trigger").length : 0) },
+    { key: "track", label: "Payload track", color: "#eab308", count: st.track_node_count || 0 },
+    { key: "nav", label: "Nav mesh (.nav)", color: "#2ea873", count: st.nav_area_count || 0 },
+    { key: "pins", label: "Agent pins", color: "#0284c7", count: state.pins.length },
+  ];
+  const container = document.getElementById("layerList");
+  container.innerHTML = "";
+  for (const d of defs) {
+    const row = document.createElement("label");
+    row.className = "layer-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!state.layers[d.key];
+    cb.addEventListener("change", () => {
+      state.layers[d.key] = cb.checked;
+      syncOverlayToggleLabel();
+      clearHiddenSelection();
+    });
+    const sw = document.createElement("span");
+    sw.className = "swatch";
+    sw.style.background = d.color;
+    const nm = document.createElement("span");
+    nm.className = "layer-name";
+    nm.textContent = d.label;
+    const ct = document.createElement("span");
+    ct.className = "layer-count";
+    ct.textContent = String(d.count);
+    row.append(cb, sw, nm, ct);
+    container.appendChild(row);
+  }
+  syncOverlayToggleLabel();
+}
+
+function selectObject(sel, { focus = false } = {}) {
+  state.selected = sel;
+  rebuildSelectionBuffer();
+  setRightTab("inspect");
+  renderInspectTab();
+  if (focus) focusSelection();
+}
+
+function formatAgentNoteForSelection(sel) {
+  const mapName = state.scene ? state.scene.map_name : "map";
+  if (!sel || !sel.data) return `[${mapName}]`;
+  const d = sel.data;
+  if (sel.type === "nav") {
+    return `[${mapName}] Nav #${d.id} at (${d.center.join(", ")}) [${d.width}x${d.depth} HU] attrs=[${d.attributes.join(", ")}]${d.snag_reasons && d.snag_reasons.length ? ` snag=[${d.snag_reasons.join("; ")}]` : ""}`;
+  }
+  if (sel.type === "entity") {
+    return `[${mapName}] ${d.classname}${d.targetname ? ` (${d.targetname})` : ""} at (${d.origin.join(", ")})${d.model ? ` model=${d.model}` : ""}`;
+  }
+  if (sel.type === "brush") {
+    return `[${mapName}] ${d.label} mins=(${d.mins.join(", ")}) maxs=(${d.maxs.join(", ")}) mat=${d.material}`;
+  }
+  if (sel.type === "pin") {
+    return `[${mapName}] Pin at (${d.pos.join(", ")}): ${d.text}`;
+  }
+  return `[${mapName}] ${sel.label || sel.id}`;
+}
+
+function renderInspectTab() {
+  const el = document.getElementById("paneRightInspect");
+  const sc = state.scene;
+  if (!sc) { el.innerHTML = `<div class="empty-note">Loading scene...</div>`; return; }
+
+  if (!state.selected) {
+    const st = sc.stats;
+    const bSize = [
+      Math.round(sc.bounds.max[0] - sc.bounds.min[0]),
+      Math.round(sc.bounds.max[1] - sc.bounds.min[1]),
+      Math.round(sc.bounds.max[2] - sc.bounds.min[2]),
+    ];
+    el.innerHTML = `
+      <div class="section">
+        <div class="sec-head"><span class="sec-title">Map overview</span></div>
+        <div class="empty-note" style="margin-bottom:6px;">Click any brush, prop, entity, or nav quad in the viewport to inspect its Hammer coordinates.</div>
+        <div class="kv-row"><span class="kv-k">Map</span><span class="kv-v">${esc(sc.map_name)}</span></div>
+        <div class="kv-row"><span class="kv-k">Playable bounds</span><span class="kv-v">${bSize[0]} &times; ${bSize[1]} &times; ${bSize[2]} HU</span></div>
+        <div class="kv-row"><span class="kv-k">Skybox</span><span class="kv-v">${esc(sc.skyname)}</span></div>
+        <div class="kv-row"><span class="kv-k">World brushes</span><span class="kv-v">${st.world_brush_count}</span></div>
+        <div class="kv-row"><span class="kv-k">3D props</span><span class="kv-v">${st.prop_count} placed (${st.prop_meshes_loaded} unique 3D)</span></div>
+        <div class="kv-row"><span class="kv-k">Textures</span><span class="kv-v">${st.textures_loaded || Object.keys(sc.textures || {}).length} TF2 VTFs</span></div>
+        <div class="kv-row"><span class="kv-k">Nav mesh</span><span class="kv-v">${st.nav_area_count ? `${st.nav_area_count} areas (${st.nav_snag_count} snag risks)` : "No .nav installed"}</span></div>
+      </div>
+      <div class="section">
+        <div class="sec-head"><span class="sec-title">Agent iteration</span></div>
+        <div class="empty-note">Toggle <strong>Pin mode (N)</strong> to hover a 3D ghost pin onto any surface, click to drop a note, then ask your agent to address your saved pins.</div>
+        <div class="btn-row">
+          <button class="btn primary" id="btnOverviewPin">Drop a pin</button>
+          <button class="btn" id="btnOverviewPins">View pins (${state.pins.length})</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("btnOverviewPin").onclick = () => setPinMode(true);
+    document.getElementById("btnOverviewPins").onclick = () => setRightTab("pins");
+    return;
+  }
+
+  const sel = state.selected;
+  const d = sel.data;
+  let rowsHtml = "";
+  let extraHtml = "";
+  let title = sel.label || sel.id;
+
+  if (sel.type === "nav") {
+    title = `Nav area #${d.id}`;
+    rowsHtml = `
+      <div class="kv-row"><span class="kv-k">Center</span><span class="kv-v">(${d.center.join(", ")}) HU</span></div>
+      <div class="kv-row"><span class="kv-k">Footprint</span><span class="kv-v">${d.width} &times; ${d.depth} HU (${Math.round(d.area_hu2)} HU&sup2;)</span></div>
+      <div class="kv-row"><span class="kv-k">Attributes</span><span class="kv-v">${esc(d.attributes.join(", ") || "None")}</span></div>
+      <div class="kv-row"><span class="kv-k">Island</span><span class="kv-v">#${d.island_id}${d.island_id > 0 ? " (disconnected)" : " (main)"}</span></div>
+    `;
+    if (d.snag_reasons && d.snag_reasons.length) {
+      extraHtml += `<div class="section"><div class="sec-head"><span class="sec-title" style="color:var(--danger)">Snag reasons</span></div><div class="code-box">${esc(d.snag_reasons.join("\n"))}</div></div>`;
+    }
+  } else if (sel.type === "entity") {
+    title = d.targetname || d.classname;
+    rowsHtml = `
+      <div class="kv-row"><span class="kv-k">Classname</span><span class="kv-v">${esc(d.classname)}</span></div>
+      <div class="kv-row"><span class="kv-k">Origin</span><span class="kv-v">(${d.origin.join(", ")}) HU</span></div>
+      <div class="kv-row"><span class="kv-k">Angles</span><span class="kv-v">(${d.angles.join(", ")})</span></div>
+      ${d.model ? `<div class="kv-row"><span class="kv-k">Model</span><span class="kv-v">${esc(d.model)}</span></div>` : ""}
+    `;
+    const props = Object.entries(d.properties || {}).filter(([k]) => !["origin","angles","model","targetname"].includes(k));
+    if (props.length) {
+      extraHtml += `<div class="section"><div class="sec-head"><span class="sec-title">Keyvalues</span></div>` +
+        props.slice(0, 14).map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">${esc(String(v))}</span></div>`).join("") +
+        `</div>`;
+    }
+  } else if (sel.type === "brush") {
+    title = d.label;
+    rowsHtml = `
+      <div class="kv-row"><span class="kv-k">Category</span><span class="kv-v">${esc(d.category)}</span></div>
+      <div class="kv-row"><span class="kv-k">Mins</span><span class="kv-v">(${d.mins.join(", ")})</span></div>
+      <div class="kv-row"><span class="kv-k">Maxs</span><span class="kv-v">(${d.maxs.join(", ")})</span></div>
+      <div class="kv-row"><span class="kv-k">Size</span><span class="kv-v">${d.size.join(" &times; ")} HU</span></div>
+      <div class="kv-row"><span class="kv-k">Material</span><span class="kv-v">${esc(d.material)}</span></div>
+    `;
+  } else if (sel.type === "pin") {
+    title = "Agent pin";
+    rowsHtml = `
+      <div class="kv-row"><span class="kv-k">Coords</span><span class="kv-v">(${d.pos.join(", ")}) HU</span></div>
+      <div class="kv-row"><span class="kv-k">Note</span><span class="kv-v">${esc(d.text)}</span></div>
+    `;
+  }
+
+  el.innerHTML = `
+    <div class="section">
+      <div class="sec-head">
+        <span class="sec-title">${esc(title)}</span>
+        <button class="link-btn" id="btnCloseInspect">Close</button>
+      </div>
+      ${rowsHtml}
+      <div class="btn-row">
+        <button class="btn primary" id="btnFocusSel">Focus camera</button>
+        <button class="btn" id="btnCopyAgentSel">Copy for Agent</button>
+        <button class="btn" id="btnPinFromSel">Pin here</button>
+      </div>
+    </div>
+    ${extraHtml}
+  `;
+
+  document.getElementById("btnCloseInspect").onclick = () => { state.selected = null; rebuildSelectionBuffer(); renderInspectTab(); };
+  document.getElementById("btnFocusSel").onclick = focusSelection;
+  document.getElementById("btnCopyAgentSel").onclick = () => copyText(formatAgentNoteForSelection(sel), "Copied Hammer note for Agent");
+  document.getElementById("btnPinFromSel").onclick = () => {
+    const pt = sel.pos || d.pos || d.center || d.origin || [0,0,0];
+    openPinComposer([...pt], title);
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Agent Iteration Pins
+// ---------------------------------------------------------------------------
+function openPinComposer(pos, context) {
+  state.pendingPinPos = [Math.round(pos[0]), Math.round(pos[1]), Math.round(pos[2])];
+  state.pendingPinContext = context || "";
+  state.pendingPinCamera = captureCameraPose();
+  rebuildGhostPinBuffer();
+  setRightTab("pins");
+  renderPinsTab();
+  const ta = document.getElementById("pinNoteInput");
+  if (ta) ta.focus();
+}
+
+function renderPinsTab() {
+  const el = document.getElementById("paneRightPins");
+  document.getElementById("pinsBadge").textContent = state.pins.length ? `(${state.pins.length})` : "";
+  const pos = state.pendingPinPos;
+
+  const composerHtml = pos
+    ? `
+      <div class="pin-form">
+        <div class="sec-head" style="margin-bottom:4px;">
+          <span class="sec-title">New agent pin</span>
+          <span class="mono" style="font-size:11px;color:var(--ink-muted)">(${pos.join(", ")}) HU</span>
+        </div>
+        ${state.pendingPinContext ? `<div class="mono" style="font-size:11px;color:var(--ink-muted)">On: ${esc(state.pendingPinContext)}</div>` : ""}
+        <textarea id="pinNoteInput" placeholder="Tell your agent what to change here (e.g. widen doorway 64 HU, add cover crate, fix bot snag)..."></textarea>
+        <div class="btn-row" style="margin-top:4px;">
+          <button class="btn primary" id="btnSavePin">Save pin</button>
+          <button class="btn" id="btnPickPinPos">Move</button>
+          <button class="btn" id="btnCancelPendingPin">Cancel</button>
+        </div>
+      </div>
+    `
+    : `
+      <div class="section">
+        <div class="btn-row" style="margin-top:0;">
+          <button class="btn ${state.pinMode ? "" : "primary"}" id="btnPickPinPos">${state.pinMode ? "Cancel pin mode" : "Drop a pin (N)"}</button>
+        </div>
+        ${state.pinMode ? `<div class="empty-note" style="margin-top:6px;">Hover any brush or prop to position the ghost pin, then click to place it.</div>` : ""}
+      </div>
+    `;
+
+  el.innerHTML = `
+    ${composerHtml}
+
+    <div class="section">
+      <div class="sec-head">
+        <span class="sec-title">Saved pins (${state.pins.length})</span>
+        ${state.pins.length ? `<button class="link-btn" id="btnCopyAllPins">Copy all for Agent</button>` : ""}
+      </div>
+      ${state.notesPath ? `<div class="mono" style="font-size:10.5px;color:var(--ink-muted);margin-bottom:7px;word-break:break-all;">File: ${esc(state.notesPath)}</div>` : ""}
+      <div id="pinsListWrap"></div>
+    </div>
+  `;
+
+  const pickBtn = document.getElementById("btnPickPinPos");
+  if (pickBtn) {
+    pickBtn.onclick = () => setPinMode(pos ? true : !state.pinMode);
+  }
+  const cancelBtn = document.getElementById("btnCancelPendingPin");
+  if (cancelBtn) {
+    cancelBtn.onclick = () => {
+      state.pendingPinPos = null;
+      state.pendingPinContext = "";
+      state.pendingPinCamera = null;
+      rebuildGhostPinBuffer();
+      renderPinsTab();
+    };
+  }
+  const saveBtn = document.getElementById("btnSavePin");
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const text = document.getElementById("pinNoteInput").value.trim();
+      if (!state.pendingPinPos) return;
+      if (!text) { showToast("Enter a note before saving"); return; }
+      const payload = {
+        pos: state.pendingPinPos,
+        text,
+        context: state.pendingPinContext,
+        camera: state.pendingPinCamera || captureCameraPose(),
+      };
+      if (BOOT.liveMode) {
+        const resp = await fetch("/api/notes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (data.ok) {
+          state.pins.push(data.pin);
+          state.notesPath = data.notes_path || state.notesPath;
+        }
+      } else {
+        state.pins.push({ id: `pin_${Date.now()}`, ...payload });
+      }
+      state.pendingPinPos = null;
+      state.pendingPinContext = "";
+      state.pendingPinCamera = null;
+      rebuildGhostPinBuffer();
+      buildLayerUI();
+      renderPinsTab();
+      showToast("Saved pin for Agent");
+    };
+  }
+
+  const copyAllBtn = document.getElementById("btnCopyAllPins");
+  if (copyAllBtn) {
+    copyAllBtn.onclick = () => {
+      const mapName = state.scene ? state.scene.map_name : "map";
+      const lines = [`Address my preview pins on \`${mapName}\`:`];
+      state.pins.forEach((p, i) => {
+        lines.push(`${i + 1}. (${p.pos.join(", ")}) HU${p.context ? ` [${p.context}]` : ""}: ${p.text}`);
+      });
+      copyText(lines.join("\n"), "Copied all pins for Agent");
+    };
+  }
+
+  const listWrap = document.getElementById("pinsListWrap");
+  if (!state.pins.length) {
+    listWrap.innerHTML = `<div class="empty-note">No pins yet. Press <strong>N</strong>, hover any brush or prop to see the ghost pin, and click to drop one.</div>`;
+    return;
+  }
+  state.pins.forEach((pin, idx) => {
+    const card = document.createElement("div");
+    card.className = "pin-card";
+    card.innerHTML = `
+      <div class="pin-card-head">
+        <span class="mono" style="font-weight:700;color:var(--pin)">#${idx + 1} (${pin.pos.join(", ")})</span>
+        <div>
+          <button class="link-btn" data-act="go" style="margin-right:8px;">Focus</button>
+          <button class="link-btn" data-act="del" style="color:var(--danger);">Delete</button>
+        </div>
+      </div>
+      <div class="pin-text">${esc(pin.text)}</div>
+      ${pin.context ? `<div class="pin-meta">On: ${esc(pin.context)}</div>` : ""}
+    `;
+    card.querySelector('[data-act="go"]').onclick = () => selectObject({ type: "pin", id: pin.id, data: pin, pos: pin.pos, label: `Pin #${idx+1}` }, { focus: true });
+    card.querySelector('[data-act="del"]').onclick = async () => {
+      if (BOOT.liveMode) {
+        await fetch(`/api/notes?id=${encodeURIComponent(pin.id)}`, { method: "DELETE" });
+      }
+      state.pins = state.pins.filter(p => p.id !== pin.id);
+      if (state.selected && state.selected.type === "pin" && state.selected.id === pin.id) {
+        state.selected = null;
+        rebuildSelectionBuffer();
+        renderInspectTab();
+      }
+      buildLayerUI();
+      renderPinsTab();
+    };
+    listWrap.appendChild(card);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Scene Loading & Live Auto-Reload
+// ---------------------------------------------------------------------------
+function applyScene(sc, { preserveCamera = false } = {}) {
+  state.scene = sc;
+  if (sc.version) state.version = sc.version;
+  if (sc.notes_path) state.notesPath = sc.notes_path;
+
+  document.getElementById("mapTitle").textContent = sc.map_name || "tf2-forge preview";
+  document.getElementById("mapSubtitle").textContent =
+    `${sc.stats.world_brush_count} brushes · ${sc.stats.prop_count} props · ${sc.stats.nav_area_count} nav areas`;
+
+  // Camera presets
+  const pWrap = document.getElementById("presetButtons");
+  pWrap.innerHTML = "";
+  for (const p of sc.camera_presets || []) {
+    const b = document.createElement("button");
+    b.className = `tbtn${p.team === "red" ? " team-red" : (p.team === "blu" ? " team-blu" : "")}`;
+    b.textContent = p.label;
+    b.onclick = () => applyPreset(p);
+    pWrap.appendChild(b);
+  }
+
+  if (!preserveCamera || !state.cameraInitialized) {
+    const first = (sc.camera_presets || [])[0];
+    if (first) {
+      state.cam.target = [...first.target];
+      state.cam.dist = first.dist;
+      state.cam.yaw = first.yaw;
+      state.cam.pitch = first.pitch;
+      syncFlyFromTarget();
+    }
+    state.cameraInitialized = true;
+    updateFlyChip();
+  }
+
+  rebuildSceneBuffers();
+  rebuildSelectionBuffer();
+  rebuildGhostPinBuffer();
+  buildLayerUI();
+  renderInspectTab();
+  renderPinsTab();
+}
+
+function updateStatusBar() {
+  const cw = state.cursorWorld;
+  document.getElementById("stCursor").textContent = `${Math.round(cw[0])}, ${Math.round(cw[1])}, ${Math.round(cw[2])} HU`;
+  document.getElementById("stCam").textContent = state.mode === "2d"
+    ? `2D Top · ${Math.round(state.cam.dist)} HU`
+    : `Fly · ${state.cam.flySpeed} HU/s · (${Math.round(state.cam.flyPos[0])}, ${Math.round(state.cam.flyPos[1])}, ${Math.round(state.cam.flyPos[2])})`;
+  if (state.scene) {
+    const st = state.scene.stats;
+    document.getElementById("stCounts").textContent = `${st.world_brush_count}B · ${st.entity_count}E · ${st.nav_area_count}N`;
+  }
+  document.getElementById("stSelected").textContent = `Selected: ${state.selected ? state.selected.label : "None"}`;
+}
+
+function setRightTab(tab) {
+  document.getElementById("tabRightInspect").classList.toggle("active", tab === "inspect");
+  document.getElementById("tabRightPins").classList.toggle("active", tab === "pins");
+  document.getElementById("paneRightInspect").classList.toggle("hidden", tab !== "inspect");
+  document.getElementById("paneRightPins").classList.toggle("hidden", tab !== "pins");
+}
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// ---------------------------------------------------------------------------
+// Wire Events & Bootstrap
+// ---------------------------------------------------------------------------
+document.getElementById("btnModeFly").onclick = () => setViewMode("fly");
+document.getElementById("btnMode2d").onclick = () => setViewMode("2d");
+document.getElementById("btnRenderShaded").onclick = () => setRenderMode("shaded");
+document.getElementById("btnRenderTex").onclick = () => setRenderMode("textured");
+document.getElementById("btnPinMode").onclick = () => setPinMode(!state.pinMode);
+document.getElementById("tabRightInspect").onclick = () => setRightTab("inspect");
+document.getElementById("tabRightPins").onclick = () => setRightTab("pins");
+
+document.getElementById("btnToggleOverlays").onclick = () => {
+  const anyOn = state.layers.spawns || state.layers.triggers || state.layers.track || state.layers.nav;
+  const next = !anyOn;
+  for (const k of ["spawns", "triggers", "track", "nav"]) {
+    state.layers[k] = next;
+  }
+  buildLayerUI();
+  clearHiddenSelection();
+};
+
+async function boot() {
+  initWebGL();
+  resizeViewports();
+  new ResizeObserver(resizeViewports).observe(document.getElementById("viewportWrap"));
+
+  if (BOOT.liveMode) {
+    try {
+      const [scResp, notesResp] = await Promise.all([fetch("/api/scene"), fetch("/api/notes")]);
+      const sc = await scResp.json();
+      const notes = await notesResp.json();
+      if (notes.ok) {
+        state.pins = notes.pins || [];
+        state.notesPath = notes.notes_path || "";
+      }
+      applyScene(sc, { preserveCamera: false });
+      applyUrlCameraOverride();
+      document.getElementById("liveLabel").textContent = `Live v${state.version}`;
+
+      setInterval(async () => {
+        try {
+          const p = await fetch("/api/poll").then(r => r.json());
+          if (p.version && p.version !== state.version) {
+            const fresh = await fetch("/api/scene").then(r => r.json());
+            applyScene(fresh, { preserveCamera: true });
+            document.getElementById("liveLabel").textContent = `Live v${state.version}`;
+            showToast(`Auto-reloaded ${fresh.map_name} (v${state.version})`);
+          }
+        } catch (_e) {}
+      }, 1200);
+    } catch (err) {
+      showToast(`Failed to load scene: ${err}`);
+    }
+  } else {
+    document.getElementById("liveDot").classList.add("offline");
+    document.getElementById("liveLabel").textContent = "Offline snapshot";
+    if (BOOT.initialScene) {
+      applyScene(BOOT.initialScene, { preserveCamera: false });
+      applyUrlCameraOverride();
+    }
+  }
+
+  requestAnimationFrame(renderFrame);
+}
+
+boot();
+</script>
+</body>
+</html>

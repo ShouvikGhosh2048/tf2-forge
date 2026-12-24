@@ -25,7 +25,7 @@ python -m venv .venv
 - Coordinates are Hammer Units (HU), right-handed Z-up (`+X` East, `+Y` North, `+Z` Up). Player height is ~82 HU; width is 48 HU.
 - Always seal playable bounds with world brushes (`builder.add_skybox_shell(...)`). Brush entities, triggers, and props do **not** seal a map against the void.
 - Never guess material, skybox, or model paths — verify them first with `tf2-forge assets search` / `tf2-forge assets check`, or pull a guaranteed-compatible Valve theme palette from any existing map with `tf2-forge assets from-map <map> --json`.
-- Read [maps/forge_sandbox.py](maps/forge_sandbox.py) (minimal quick room), [maps/koth_forge_arena.py](maps/koth_forge_arena.py) (KOTH + spawns/resupply), and [maps/pl_frontier_odyssey.py](maps/pl_frontier_odyssey.py) (5-point Payload with Frontier's Lil' Chew Chew, climbs, viaduct, and tunnel) as living references.
+- Read [maps/forge_sandbox.py](maps/forge_sandbox.py) (minimal quick room), [maps/koth_forge_arena.py](maps/koth_forge_arena.py) (KOTH + spawns/resupply), and [maps/pl_frontier_odyssey.py](maps/pl_frontier_odyssey.py) (3-point Payload with Frontier's Lil' Chew Chew, climbs, viaduct, tunnel, and shared flipping mid spawn) as living references.
 - Always prefer `--json` on CLI commands for structured diagnostics, leak pointfile coordinates, and raw log paths.
 
 ## Ways to Hurt Yourself
@@ -45,11 +45,13 @@ python -m venv .venv
 | TF2 launcher & `-hijack` reload (`#4`) | `src/tf2_forge/server/launcher.py` |
 | Source RCON, `.nav` state machine & SteamCMD DS (`#4`) | `src/tf2_forge/server/rcon.py`, `src/tf2_forge/server/nav.py`, `src/tf2_forge/server/dedicated.py` |
 | Camera screenshots & flythrough video | `src/tf2_forge/server/capture.py` |
+| 2D/3D Web Map & Nav-Mesh Previewer (`#12`) | `src/tf2_forge/preview/` |
 | CLI entry point | `src/tf2_forge/cli.py` |
 | Starter map references | `maps/forge_sandbox.py`, `maps/koth_forge_arena.py`, `maps/pl_frontier_odyssey.py` |
 | Map authoring runbook skill | `.agents/skills/tf2-map-workflow/SKILL.md` |
 | Payload map design skill | `.agents/skills/tf2-payload-maps/SKILL.md` |
 | Pre-merge review skill | `.agents/skills/sol-loop/SKILL.md` |
+| Web / UI design skill | `.agents/skills/frontend-design/SKILL.md` |
 
 ## Pre-Merge Review Rule (`sol-loop` with GPT-6.1 Sol)
 
