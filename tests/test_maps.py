@@ -414,6 +414,290 @@ class TestVMFGeometryAndValidation(unittest.TestCase):
                 compile_map(py_src, TF2Install(root=tf_root), build_root=build_root, profile="bogus")  # type: ignore[arg-type]
             self.assertTrue(sentinel.is_file())
 
+    def test_rail_32_uses_local_x_axis_while_longer_rails_use_local_y(self) -> None:
+        m = MapBuilder()
+        # 288 HU horizontal segment along +X -> 256 (local Y) + 32 (local X)
+        m.add_track_railbed([(0, 0, 0), (288, 0, 0)], use_3d_rails=True)
+        # 32 HU sloped segment ascending at 14.036 deg along +Y (dy=32, dz=8)
+        m.add_track_railbed([(0, 0, 0), (0, 32, 8)], use_3d_rails=True)
+        props = [e for e in m.vmf.entities if e.classname == "prop_static"]
+        self.assertEqual(len(props), 3)
+
+        p256, p32_flat, p32_slope = props
+        self.assertIn("track_straight_256.mdl", p256.properties["model"])
+        self.assertEqual(p256.properties["angles"], "0 -90 0")
+
+        self.assertIn("track_straight_32.mdl", p32_flat.properties["model"])
+        self.assertEqual(p32_flat.properties["angles"], "0 0 0")
+
+        self.assertIn("track_straight_32.mdl", p32_slope.properties["model"])
+        pitch, yaw, roll = (float(v) for v in p32_slope.properties["angles"].split())
+        self.assertAlmostEqual(yaw, 90.0, places=2)
+        self.assertAlmostEqual(pitch, -14.036, places=2)
+        self.assertAlmostEqual(roll, 0.0, places=2)
+
+    def test_vertical_and_horizontal_displacement_sheets_match_vbsp_winding_and_seams(self) -> None:
+        import math
+
+        def h_asym(u: float, v: float) -> float:
+            return 20.0 * math.sin(u * 0.015) + 3.0 * math.cos(v * 0.01) + 0.04 * u
+
+        def a_asym(u: float, v: float) -> float:
+            return max(0.0, min(255.0, 128.0 + 80.0 * math.sin(u * 0.012) + 25.0 * math.cos(v * 0.02)))
+
+        cases = [
+            ("top", (0.0, 0.0, -32.0), (512.0, 512.0, 0.0), 0, (0.0, 0.0, 1.0)),
+            ("west", (400.0, 0.0, 0.0), (432.0, 512.0, 512.0), 2, (-1.0, 0.0, 0.0)),
+            ("east", (-432.0, 0.0, 0.0), (-400.0, 512.0, 512.0), 3, (1.0, 0.0, 0.0)),
+            ("north", (0.0, -432.0, 0.0), (512.0, -400.0, 512.0), 4, (0.0, 1.0, 0.0)),
+            ("south", (0.0, 400.0, 0.0), (512.0, 432.0, 512.0), 5, (0.0, -1.0, 0.0)),
+        ]
+        for face, mins, maxs, side_idx, out_n in cases:
+            with self.subTest(face=face):
+                m = MapBuilder()
+                brushes = m.add_displacement_sheet(
+                    mins,
+                    maxs,
+                    "NATURE/ROCKWALL001",
+                    nx=2,
+                    ny=2,
+                    height_fn=h_asym,
+                    alpha_fn=a_asym,
+                    feather_edges=False,
+                    power=2,
+                    face=face,  # type: ignore[arg-type]
+                )
+                self.assertEqual(len(brushes), 4)
+                # Reconstruct each patch's 4 corners in clockwise-outside VBSP face winding
+                # starting from dispinfo.startposition, and check all paired edges match to 1e-4.
+                edge_map: dict[tuple, tuple[list[tuple[float, float, float]], list[float]]] = {}
+                paired = 0
+                for br in brushes:
+                    side = br.sides[side_idx]
+                    disp = side.dispinfo
+                    self.assertIsNotNone(disp)
+                    assert disp is not None and disp.alphas is not None
+                    # Extract box extents
+                    pts = [pt for s in br.sides for pt in (s.p1, s.p2, s.p3)]
+                    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+                    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+                    z0, z1 = min(p[2] for p in pts), max(p[2] for p in pts)
+                    # Clockwise-outside corners from startposition (r: 0->1, c: 0->3)
+                    corners_by_face = {
+                        "top":   [(x0, y0, z1), (x0, y1, z1), (x1, y1, z1), (x1, y0, z1)],
+                        "west":  [(x0, y0, z0), (x0, y1, z0), (x0, y1, z1), (x0, y0, z1)],
+                        "east":  [(x1, y1, z0), (x1, y0, z0), (x1, y0, z1), (x1, y1, z1)],
+                        "north": [(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)],
+                        "south": [(x1, y0, z0), (x0, y0, z0), (x0, y0, z1), (x1, y0, z1)],
+                    }
+                    c0, c1, c2, c3 = corners_by_face[face]
+                    self.assertEqual(disp.startposition, c0)
+                    # Verify clockwise-outside winding: (c1-c0) x (c3-c0) aligns with -out_n
+                    r_v = (c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2])
+                    c_v = (c3[0] - c0[0], c3[1] - c0[1], c3[2] - c0[2])
+                    cross = (
+                        r_v[1] * c_v[2] - r_v[2] * c_v[1],
+                        r_v[2] * c_v[0] - r_v[0] * c_v[2],
+                        r_v[0] * c_v[1] - r_v[1] * c_v[0],
+                    )
+                    self.assertLess(_dot(cross, out_n), 0.0)
+
+                    nv = (1 << disp.power) + 1
+                    grid_p = []
+                    for r in range(nv):
+                        fr = r / (nv - 1)
+                        row_p = []
+                        for c in range(nv):
+                            fc = c / (nv - 1)
+                            bx = (1 - fr) * (1 - fc) * c0[0] + fr * (1 - fc) * c1[0] + fr * fc * c2[0] + (1 - fr) * fc * c3[0]
+                            by = (1 - fr) * (1 - fc) * c0[1] + fr * (1 - fc) * c1[1] + fr * fc * c2[1] + (1 - fr) * fc * c3[1]
+                            bz = (1 - fr) * (1 - fc) * c0[2] + fr * (1 - fc) * c1[2] + fr * fc * c2[2] + (1 - fr) * fc * c3[2]
+                            n = disp.normals[r][c]
+                            d = disp.distances[r][c]
+                            row_p.append((bx + n[0] * d, by + n[1] * d, bz + n[2] * d))
+                        grid_p.append(row_p)
+
+                    patch_edges = [
+                        (c0, c1, [grid_p[r][0] for r in range(nv)], [disp.alphas[r][0] for r in range(nv)]),
+                        (c1, c2, [grid_p[nv - 1][c] for c in range(nv)], [disp.alphas[nv - 1][c] for c in range(nv)]),
+                        (c2, c3, [grid_p[r][nv - 1] for r in range(nv - 1, -1, -1)], [disp.alphas[r][nv - 1] for r in range(nv - 1, -1, -1)]),
+                        (c3, c0, [grid_p[0][c] for c in range(nv - 1, -1, -1)], [disp.alphas[0][c] for c in range(nv - 1, -1, -1)]),
+                    ]
+                    for a, b, plist, alist in patch_edges:
+                        ka = (round(a[0], 1), round(a[1], 1), round(a[2], 1))
+                        kb = (round(b[0], 1), round(b[1], 1), round(b[2], 1))
+                        ekey = tuple(sorted((ka, kb)))
+                        if ka > kb:
+                            plist, alist = list(reversed(plist)), list(reversed(alist))
+                        if ekey in edge_map:
+                            paired += 1
+                            op, oa = edge_map[ekey]
+                            for p1, p2 in zip(plist, op):
+                                self.assertLess(math.dist(p1, p2), 1e-4)
+                            for a1, a2 in zip(alist, oa):
+                                self.assertLess(abs(a1 - a2), 1e-4)
+                        else:
+                            edge_map[ekey] = (plist, alist)
+                self.assertEqual(paired, 4)
+
+    def test_strict_overlay_enforces_coverage_and_single_plane(self) -> None:
+        m = MapBuilder()
+        # Small 64x64 floor at Z=0 and a second offset floor at Z=2
+        m.add_box((0, 0, -16), (64, 64, 0), material="CONCRETE/CONCRETEFLOOR001")
+        m.add_box((64, 0, -16), (128, 64, 2.5), material="CONCRETE/CONCRETEFLOOR001")
+        # Well-covered overlay on first floor passes
+        ent = m.add_overlay(
+            "OVERLAYS/NO_ENTRY",
+            (32, 32, 0),
+            basis_u=(1, 0, 0),
+            basis_v=(0, 1, 0),
+            basis_normal=(0, 0, 1),
+            half_u=24,
+            half_v=24,
+            strict=True,
+        )
+        self.assertEqual(len(ent.side_refs), 1)
+        # Under-covered overlay (only 25% overlaps the brush) raises ValueError
+        with self.assertRaises(ValueError):
+            m.add_overlay(
+                "OVERLAYS/NO_ENTRY",
+                (0, 0, 0),
+                basis_u=(1, 0, 0),
+                basis_v=(0, 1, 0),
+                basis_normal=(0, 0, 1),
+                half_u=64,
+                half_v=64,
+                strict=True,
+            )
+
+        # Sloped ramp face (~26.6 deg) must NOT bind to a flat upward floor overlay
+        ramp = m.add_ramp((128, 0, 0), (256, 64, 64), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR001")
+        with self.assertRaises(ValueError):
+            m.add_overlay(
+                "OVERLAYS/NO_ENTRY",
+                (192, 32, 32),
+                basis_u=(1, 0, 0),
+                basis_v=(0, 1, 0),
+                basis_normal=(0, 0, 1),
+                half_u=24,
+                half_v=24,
+                strict=True,
+            )
+
+        # Explicit target_sides also validates coverage when strict=True
+        top_side = m.vmf.world_brushes[0].sides[0]
+        with self.assertRaises(ValueError):
+            m.add_overlay(
+                "OVERLAYS/NO_ENTRY",
+                (0, 0, 0),
+                basis_u=(1, 0, 0),
+                basis_v=(0, 1, 0),
+                basis_normal=(0, 0, 1),
+                half_u=64,
+                half_v=64,
+                target_sides=[top_side],
+                strict=True,
+            )
+        self.assertIsNotNone(ramp)
+
+        # 4x4 tiled floor (16 faces) retains all 16 faces within Source's 64-face limit (both auto & explicit)
+        m_tile = MapBuilder()
+        tile_tops = []
+        for ix in range(4):
+            for iy in range(4):
+                br = m_tile.add_box(
+                    (ix * 32, iy * 32, -16),
+                    ((ix + 1) * 32, (iy + 1) * 32, 0),
+                    material="CONCRETE/CONCRETEFLOOR001",
+                )
+                tile_tops.append(br.sides[0])
+        ent_auto = m_tile.add_overlay(
+            "OVERLAYS/NO_ENTRY",
+            (64, 64, 0),
+            basis_u=(1, 0, 0),
+            basis_v=(0, 1, 0),
+            basis_normal=(0, 0, 1),
+            half_u=64,
+            half_v=64,
+            strict=True,
+        )
+        self.assertEqual(len(ent_auto.side_refs), 16)
+        ent_exp = m_tile.add_overlay(
+            "OVERLAYS/NO_ENTRY",
+            (64, 64, 0),
+            basis_u=(1, 0, 0),
+            basis_v=(0, 1, 0),
+            basis_normal=(0, 0, 1),
+            half_u=64,
+            half_v=64,
+            target_sides=tile_tops,
+            strict=True,
+        )
+        self.assertEqual(len(ent_exp.side_refs), 16)
+
+        # Flat floor meeting a gentle 64-HU ramp rising 8 HU (~7.1 deg) must bind ONLY the flat floor
+        m_junc = MapBuilder()
+        flat_br = m_junc.add_box((-64, -32, -16), (0, 32, 0), material="CONCRETE/CONCRETEFLOOR001")
+        gentle_ramp = m_junc.add_ramp((0, -32, 0), (64, 32, 8), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR001")
+        ent_junc = m_junc.add_overlay(
+            "OVERLAYS/NO_ENTRY",
+            (-16, 0, 0),
+            basis_u=(1, 0, 0),
+            basis_v=(0, 1, 0),
+            basis_normal=(0, 0, 1),
+            half_u=32,
+            half_v=24,
+            strict=True,
+        )
+        self.assertEqual(ent_junc.side_refs, [flat_br.sides[0]])
+        ent_junc_exp = m_junc.add_overlay(
+            "OVERLAYS/NO_ENTRY",
+            (-16, 0, 0),
+            basis_u=(1, 0, 0),
+            basis_v=(0, 1, 0),
+            basis_normal=(0, 0, 1),
+            half_u=32,
+            half_v=24,
+            target_sides=[flat_br.sides[0], gentle_ramp.sides[2]],
+            strict=True,
+        )
+        self.assertEqual(ent_junc_exp.side_refs, [flat_br.sides[0]])
+
+    def test_railbed_merges_consecutive_sub_16_hu_micro_segments(self) -> None:
+        m = MapBuilder()
+        # Two consecutive 15.2 HU segments (reproducing Canyon (-1841,-2048,272)) must merge into a 30.4 HU rail
+        m.add_track_railbed(
+            [(-1856.2, -2048.0, 272.0), (-1841.0, -2048.0, 272.0), (-1825.8, -2048.0, 272.0)],
+            use_3d_rails=True,
+        )
+        props = [e for e in m.vmf.entities if e.classname == "prop_static"]
+        self.assertEqual(len(props), 1)
+        self.assertIn("track_straight_32.mdl", props[0].properties["model"])
+        ox = float(props[0].properties["origin"].split()[0])
+        self.assertAlmostEqual(ox, -1841.0, places=2)
+
+    def test_bomb_cart_curved_cp_disables_path_downstream_not_on_cp_arrival(self) -> None:
+        m = MapBuilder()
+        m.add_skybox_shell((-1024, -1024, 0), (1024, 1024, 512))
+        m.add_sun()
+        m.add_team_spawn("blu", (-800, 0, 16))
+        m.add_team_spawn("red", (800, 0, 16))
+        # Curved CP at index 2 with short 32 HU node spacing around it
+        pts = [(-400, 0, 0), (-32, 0, 0), (0, 0, 0), (32, 0, 0), (128, 0, 0), (400, 0, 0)]
+        m.add_payload_system(pts, [(2, "Curve CP"), (5, "Goal")], cart_style="bomb")
+        vmf = m.build()
+        nodes = {
+            e.properties["targetname"]: e
+            for e in vmf.entities
+            if e.classname == "path_track"
+        }
+        # CP node (pl_path_3) must NOT disable pl_path_2 on arrival (deadlocks wheels=50 train)
+        cp_conns = nodes["pl_path_3"].connections
+        self.assertFalse(any(c.input_name == "DisablePath" for c in cp_conns))
+        # Downstream node >= 80 HU past CP (pl_path_5 at x=128) disables pl_path_3
+        ds_conns = nodes["pl_path_5"].connections
+        self.assertTrue(any(c.target == "pl_path_3" and c.input_name == "DisablePath" for c in ds_conns))
+
 
 if __name__ == "__main__":
     unittest.main()

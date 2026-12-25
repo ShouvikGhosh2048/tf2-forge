@@ -41,6 +41,38 @@ MAX_STARTMOVIE_FRAMES = 1800  # 30s @ 60fps safety cap
 DEFAULT_TF2_WINDOW_TITLE = "Team Fortress 2 - Direct3D 9 - 64 Bit"
 
 
+def _resolve_tf2_window_title(requested: str) -> str:
+    """Resolve the live TF2 Win32 window title (handles both 'Team Fortress 2' and renderer-suffixed titles)."""
+    if sys.platform != "win32":
+        return requested
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        titles: list[str] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _enum_cb(hwnd: int, _lparam: int) -> bool:
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    titles.append(buf.value)
+            return True
+
+        user32.EnumWindows(_enum_cb, 0)
+        if requested in titles:
+            return requested
+        for t in titles:
+            if t == "Team Fortress 2" or t.startswith("Team Fortress 2 - "):
+                return t
+    except Exception:
+        pass
+    return requested
+
+
 @dataclass(frozen=True, slots=True)
 class CameraPose:
     """Camera/player pose in Hammer units and Source Euler angles (pitch, yaw, roll)."""
@@ -1179,6 +1211,7 @@ def capture_realtime_video(
 
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp_mp4 = dest.with_name(f"{dest.stem}.forge_tmp.mp4")
+            resolved_title = _resolve_tf2_window_title(window_title)
             ff_cmd = [
                 ffmpeg,
                 "-y",
@@ -1189,7 +1222,7 @@ def capture_realtime_video(
                 "-t",
                 f"{duration:.3f}",
                 "-i",
-                f"title={window_title}",
+                f"title={resolved_title}",
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -2010,9 +2043,11 @@ def capture_payload_run(
 
     with tf2_hijack_lock(timeout=25.0):
         try:
-            # Give large Valve maps a head start before sending -hijack SendMessage
+            # Give large --profile final BSPs time for the local client to finish connecting
+            # before sending `jointeam`/`mp_waitingforplayers_cancel` (server entities spawn
+            # several seconds before local client signon completes!).
             if reload_map:
-                time.sleep(6.0)
+                time.sleep(15.0)
             # Wait until map entities are live (up to 25s after reload)
             load_deadline = time.monotonic() + (25.0 if reload_map else 4.0)
             cart_start_pos: Vec3 | None = None
@@ -2062,6 +2097,8 @@ def capture_payload_run(
                 "hidepanel mapinfo",
                 "hidepanel team",
                 "hidepanel class",
+                "hidepanel class_blue",
+                "hidepanel class_red",
                 "jointeam blue",
                 "joinclass scout",
                 "bot_kick",
@@ -2074,9 +2111,10 @@ def capture_payload_run(
 
             # Step 1b: Now cancel Waiting-For-Players so the round resets into Setup
             cfgs.append(_send_hijack_cfg(install, ["mp_waitingforplayers_cancel 1"]))
-            time.sleep(1.8)
+            time.sleep(2.0)
 
-            # Step 2: Skip pre-round setup timer cleanly if present (e.g. Frontier 70s, Odyssey 60s)
+            # Step 2: Skip pre-round setup timer cleanly if present (e.g. Frontier 70s, Odyssey 60s).
+            # Use SetSetupTime 1 (never SetTime 1, which would end the main round if setup already finished!).
             if payload_info.setup_length > 0:
                 setup_cmds: list[str] = ["sv_cheats 1", "gameui_hide"]
                 if payload_info.timer_name:
@@ -2108,6 +2146,8 @@ def capture_payload_run(
                 "hidepanel mapinfo",
                 "hidepanel team",
                 "hidepanel class",
+                "hidepanel class_blue",
+                "hidepanel class_red",
                 "jointeam spectator",
             ]
             if camera_mode == "chase":
@@ -2146,6 +2186,8 @@ def capture_payload_run(
                             "hidepanel mapinfo",
                             "hidepanel team",
                             "hidepanel class",
+                "hidepanel class_blue",
+                "hidepanel class_red",
                             "jointeam spectator",
                             "spec_player CartPusher1",
                             "spec_mode 5",
@@ -2208,6 +2250,7 @@ def capture_payload_run(
             # Start continuous 60 FPS ffmpeg gdigrab recording (log stderr to file to avoid pipe deadlock)
             dest.parent.mkdir(parents=True, exist_ok=True)
             ff_log_path = tmp_mp4.with_suffix(".ffmpeg.log")
+            resolved_title = _resolve_tf2_window_title(window_title)
             ff_cmd = [
                 ffmpeg,
                 "-y",
@@ -2218,7 +2261,7 @@ def capture_payload_run(
                 "-framerate",
                 str(fps),
                 "-i",
-                f"title={window_title}",
+                f"title={resolved_title}",
                 "-c:v",
                 "libx264",
                 "-preset",

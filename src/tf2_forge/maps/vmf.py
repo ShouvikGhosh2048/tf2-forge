@@ -67,15 +67,38 @@ def orient_plane_outward(p1: Vec3, p2: Vec3, p3: Vec3, interior_point: Vec3) -> 
     return (p1, p2, p3)
 
 
-def default_uv_axes(normal: Vec3, scale: float = 0.25) -> tuple[str, str]:
-    """Compute Hammer world-aligned `uaxis` and `vaxis` strings guaranteed non-degenerate."""
+def default_uv_axes(normal: Vec3, scale: float = 0.25, *, viewer_right_u: bool = False) -> tuple[str, str]:
+    """Compute Hammer world-aligned `uaxis` and `vaxis` strings guaranteed non-degenerate.
+
+    When `viewer_right_u=True` (used automatically on `SIGNS/` and `OVERLAYS/` brush faces),
+    the horizontal U axis points to the viewer's right on all 4 cardinal walls so text/numbers
+    never appear mirrored on west (`-X`) or north (`+Y`) faces.
+    """
     ax, ay, az = abs(normal[0]), abs(normal[1]), abs(normal[2])
     s = _fmt_num(scale)
     if az >= ax and az >= ay:
         return (f"[1 0 0 0] {s}", f"[0 -1 0 0] {s}")
     if ax >= ay:
+        if viewer_right_u and normal[0] < 0:
+            return (f"[0 -1 0 0] {s}", f"[0 0 -1 0] {s}")
         return (f"[0 1 0 0] {s}", f"[0 0 -1 0] {s}")
+    if viewer_right_u and normal[1] > 0:
+        return (f"[-1 0 0 0] {s}", f"[0 0 -1 0] {s}")
     return (f"[1 0 0 0] {s}", f"[0 0 -1 0] {s}")
+
+
+@dataclass(slots=True)
+class DispInfo:
+    """Source Engine VMF displacement surface definition attached to a quad `Side`."""
+
+    power: int  # 2 (5x5), 3 (9x9), or 4 (17x17)
+    startposition: Vec3
+    normals: list[list[Vec3]]
+    distances: list[list[float]]
+    alphas: list[list[float]] | None = None
+    elevation: float = 0.0
+    subdiv: int = 0
+    flags: int = 0
 
 
 @dataclass(slots=True)
@@ -92,6 +115,7 @@ class Side:
     lightmapscale: int = 16
     smoothing_groups: int = 0
     side_id: int = 0
+    dispinfo: DispInfo | None = None
 
     def __post_init__(self) -> None:
         if not self.uaxis or not self.vaxis:
@@ -148,13 +172,19 @@ class Brush:
         sides: list[Side] = []
         for face_name, p1, p2, p3 in raw_faces:
             op1, op2, op3 = orient_plane_outward(p1, p2, p3, center)
-            u, v = default_uv_axes(plane_outward_normal(op1, op2, op3), scale=texture_scale)
+            face_mat = mats.get(face_name, material)
+            is_text_mat = face_mat.upper().startswith(("SIGNS/", "OVERLAYS/"))
+            u, v = default_uv_axes(
+                plane_outward_normal(op1, op2, op3),
+                scale=texture_scale,
+                viewer_right_u=is_text_mat,
+            )
             sides.append(
                 Side(
                     p1=op1,
                     p2=op2,
                     p3=op3,
-                    material=mats.get(face_name, material),
+                    material=face_mat,
                     uaxis=u,
                     vaxis=v,
                     lightmapscale=lightmapscale,
@@ -264,6 +294,7 @@ class Entity:
     properties: dict[str, str] = field(default_factory=dict)
     brushes: list[Brush] = field(default_factory=list)
     connections: list[Connection] = field(default_factory=list)
+    side_refs: list[Side] = field(default_factory=list)
     entity_id: int = 0
 
     def add_connection(
@@ -291,15 +322,21 @@ class Entity:
 class VMFMap:
     """Complete Valve Map Format document (world brushes + point/brush entities)."""
 
-    def __init__(self, *, skyname: str = "sky_badlands_01") -> None:
+    def __init__(
+        self,
+        *,
+        skyname: str = "sky_badlands_01",
+        detailvbsp: str = "detail_2fort.vbsp",
+        detailmaterial: str = "detail/detailsprites_2fort",
+    ) -> None:
         self.skyname = skyname
         self.world_brushes: list[Brush] = []
         self.entities: list[Entity] = []
         self.world_properties: dict[str, str] = {
             "mapversion": "1",
             "classname": "worldspawn",
-            "detailmaterial": "detail/detailsprites_2fort",
-            "detailvbsp": "detail_2fort.vbsp",
+            "detailmaterial": detailmaterial,
+            "detailvbsp": detailvbsp,
             "maxpropscreenwidth": "-1",
             "skyname": skyname,
         }
@@ -330,6 +367,12 @@ class VMFMap:
                 for side in brush.sides:
                     side.side_id = next_id
                     next_id += 1
+        # Resolve deferred side-ID references (e.g. info_overlay `sides`)
+        for ent in self.entities:
+            if ent.side_refs:
+                ids = [str(s.side_id) for s in ent.side_refs if s.side_id > 0]
+                if ids:
+                    ent.properties["sides"] = " ".join(ids)
 
     def to_vmf_text(self) -> str:
         """Serialize the map into standard Valve Map Format (`.vmf`) text."""
@@ -425,5 +468,70 @@ def _emit_brush(lines: list[str], brush: Brush, *, indent: str) -> None:
         lines.append(f'{indent}\t\t"rotation" "{_fmt_num(side.rotation)}"')
         lines.append(f'{indent}\t\t"lightmapscale" "{side.lightmapscale}"')
         lines.append(f'{indent}\t\t"smoothing_groups" "{side.smoothing_groups}"')
+        if side.dispinfo is not None:
+            _emit_dispinfo(lines, side.dispinfo, indent=f"{indent}\t\t")
         lines.append(f"{indent}\t}}")
+    lines.append(f"{indent}}}")
+
+
+def _emit_dispinfo(lines: list[str], disp: DispInfo, *, indent: str) -> None:
+    n_verts = (1 << disp.power) + 1
+    n_cells = 1 << disp.power
+    lines.append(f"{indent}dispinfo")
+    lines.append(f"{indent}{{")
+    lines.append(f'{indent}\t"power" "{disp.power}"')
+    lines.append(f'{indent}\t"startposition" "[{_fmt_vec3(disp.startposition)}]"')
+    lines.append(f'{indent}\t"flags" "{disp.flags}"')
+    lines.append(f'{indent}\t"elevation" "{_fmt_num(disp.elevation)}"')
+    lines.append(f'{indent}\t"subdiv" "{disp.subdiv}"')
+
+    lines.append(f"{indent}\tnormals")
+    lines.append(f"{indent}\t{{")
+    for r in range(n_verts):
+        row = " ".join(_fmt_vec3(disp.normals[r][c]) for c in range(n_verts))
+        lines.append(f'{indent}\t\t"row{r}" "{row}"')
+    lines.append(f"{indent}\t}}")
+
+    lines.append(f"{indent}\tdistances")
+    lines.append(f"{indent}\t{{")
+    for r in range(n_verts):
+        row = " ".join(_fmt_num(disp.distances[r][c]) for c in range(n_verts))
+        lines.append(f'{indent}\t\t"row{r}" "{row}"')
+    lines.append(f"{indent}\t}}")
+
+    lines.append(f"{indent}\toffsets")
+    lines.append(f"{indent}\t{{")
+    zero_row = " ".join("0 0 0" for _ in range(n_verts))
+    for r in range(n_verts):
+        lines.append(f'{indent}\t\t"row{r}" "{zero_row}"')
+    lines.append(f"{indent}\t}}")
+
+    lines.append(f"{indent}\toffset_normals")
+    lines.append(f"{indent}\t{{")
+    up_row = " ".join("0 0 1" for _ in range(n_verts))
+    for r in range(n_verts):
+        lines.append(f'{indent}\t\t"row{r}" "{up_row}"')
+    lines.append(f"{indent}\t}}")
+
+    lines.append(f"{indent}\talphas")
+    lines.append(f"{indent}\t{{")
+    for r in range(n_verts):
+        if disp.alphas is not None:
+            row = " ".join(_fmt_num(max(0.0, min(255.0, disp.alphas[r][c]))) for c in range(n_verts))
+        else:
+            row = " ".join("0" for _ in range(n_verts))
+        lines.append(f'{indent}\t\t"row{r}" "{row}"')
+    lines.append(f"{indent}\t}}")
+
+    lines.append(f"{indent}\ttriangle_tags")
+    lines.append(f"{indent}\t{{")
+    tag_row = " ".join("9" for _ in range(n_cells * 2))
+    for r in range(n_cells):
+        lines.append(f'{indent}\t\t"row{r}" "{tag_row}"')
+    lines.append(f"{indent}\t}}")
+
+    lines.append(f"{indent}\tallowed_verts")
+    lines.append(f"{indent}\t{{")
+    lines.append(f'{indent}\t\t"10" "-1 -1 -1 -1 -1 -1 -1 -1 -1 -1"')
+    lines.append(f"{indent}\t}}")
     lines.append(f"{indent}}}")

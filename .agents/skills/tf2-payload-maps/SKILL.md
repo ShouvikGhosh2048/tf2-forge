@@ -3,129 +3,137 @@ name: tf2-payload-maps
 description: >-
   Use when designing, upgrading, reviewing, or testing Team Fortress 2 Payload
   (`pl_*`) maps in tf2-forge. Encodes level-design principles learned from
-  Valve's `pl_frontier_final` and `pl_odyssey` plus technical Payload cart,
-  track, chokepoint, sightline, and live verification contracts.
+  Valve's `pl_upward`, `pl_badwater`, `pl_frontier_final`, `pl_odyssey`, and
+  `pl_swiftwater_final1`, including Valve spawn-walk ratios, displacement terrain,
+  3D skyboxes, overlays, solid cover, lightmap color balance, sightline counterplay,
+  and kinetic finale staging.
 ---
 
 # tf2-payload-maps
 
 Gold-standard design and engineering guide for building playable, visually compelling **Team Fortress 2 Payload (`pl_*`)** maps in `tf2-forge`.
 
-Use this alongside `tf2-map-workflow` (which covers environment setup, asset lookup, clean builds, and `-hijack` reloads).
+Use this alongside `tf2-map-workflow` (which covers environment setup, asset lookup, compiled-BSP verification, clean builds, and `-hijack` reloads).
 
 ---
 
-## 1. Macro Scale, Track Pacing & Elevation
+## 1. Macro Scale, Spatial Generosity & Vertical Rhythm
 
-Study real Valve single-stage Payload maps before laying out coordinates (measured directly from Valve `.bsp` files):
-- **Valve benchmarks** (4 CPs, standard **50 / 70 / 90 HU/s** cart speed at 1x / 2x / 3x cappers):
-  - `pl_badwater`: **11,791 HU** total (~2,000–3,700 HU / CP → **40–75s at 1x**, **22–41s at 3x**; full push 3m 58s @ 1x)
-  - `pl_upward`: **14,447 HU** total (~3,200–4,600 HU / CP → **63–92s at 1x**, **35–51s at 3x**; full push 4m 49s @ 1x)
-  - `pl_frontier_final`: **16,935 HU** total (~2,700–5,000 HU / CP, 68/81/94 HU/s → **40–74s at 1x**, **28–53s at 3x**; full push 4m 11s @ 1x)
-  - `pl_odyssey`: **18,842 HU** total (~3,800–5,800 HU / CP → **77–116s at 1x**, **43–64s at 3x**; full push 6m 17s @ 1x)
-- **Target scale for full playable Payload maps**: **11,500–17,000 HU** total track length wrapped into a tight **double-S or stacked switchback** so adjacent arenas fold back behind mountain spines or industrial blocks.
-- **Checkpoint rhythm & CP 1 rule**: Give every checkpoint **2,200–4,200 HU** of track (**45–80s at 1x**, **25–45s at 3x**). **Never place CP 1 less than 2,000 HU from the start** — give BLU a real initial yard, corner, and gatehouse choke before CP 1.
-- **Cart speed**: Use Valve's standard `max_speed=100.0` (the default in `add_payload_system`, yielding exact **50 / 70 / 90 HU/s** at 1x / 2x / 3x cappers).
-- **Ramp grades**: Keep cart climbs at **1:3 to 1:4** (`14°–18.4°`, e.g., `512–640` HU run per `160` HU rise) and never paint a 2D track texture (`CONCRETE_TRACK001`) underneath 3D steel rails.
+Study real Valve single-stage Payload maps before laying out coordinates (measured directly from compiled Valve `.bsp` files):
 
----
+| Official Benchmark | Track HU | Z Span | Disps | Overlays | Props (Unique) | PVS Avg |
+|---|---:|---:|---:|---:|---:|---:|
+| `pl_upward` | 14,447 | 576 | 558 | 156+ | 1,095 (228) | 20.6% |
+| `pl_badwater` | 11,791 | 262 | 739 | 156+ | 1,173 (214) | 19.0% |
+| `pl_frontier_final` | 16,935 | 770 | 977 | 156+ | 1,322 (281) | 14.2% |
+| `pl_odyssey` | 18,842 | 2,304 | 1,392 | 276 | 1,636 (327) | 23.0% |
+| `pl_swiftwater_final1` | 15,258 | 255 | 798 | 156+ | 1,648 (294) | 12.9% |
 
-## 2. Sightline Control, Carved Corridors & Zero Dead Space
+*Official 5-map envelope*: Walkable space `1,045–1,766 HU²/HU`, single-lane track `11–45%`, `27–49%` off-track (`>512 HU`), `2–20%` below track (`>80 HU`), `40–60%` axis-aligned track, `3,256–4,138` solid brushes, p95 PVS `20.6–45.7%`, largest compiled area holds `15–57%` of clusters. Note: distinguish **raw BSP `sprp` counts** (including 3D skybox props) from **playable-region-filtered counts** when benchmarking!
 
-The #1 mistake in programmatic VMF maps is starting with a giant empty rectangular skybox and dropping a few sheds inside it. Valve's `pl_frontier_final` and `pl_odyssey` are **carved out of solid mass**:
-
-1. **Carve corridors snugly around the track — eliminate dead outer margins.**
-   - Size the skybox closely to the actual playable footprint (do not leave 1,500+ HU unused dirt quadrants behind cliffs or arenas).
-   - Along straight track corridors, hug the rails tightly with buildings, cliffs, and retaining walls (**~280–512 HU** total lane width), opening out to **~640–960 HU** only at major checkpoint arenas — and break up even those arenas with connected building wings, stairs, and cover islands.
-   - Aim for **60–85% of the left/right side views** from the cart to be close-in architecture, rock walls, overhangs, or curated scenic vistas — never bare empty tabletops.
-2. **Compose large forms before dressing.** Terrain ridges, recessed cliff tiers, connected building wings, and overhead bridges must divide space and frame sightlines *before* adding crates, barrels, or lamps.
-3. **Never expose more than 1 checkpoint ahead.** Insert substantial rock spines, angled building wings, or 90° turns between zones. Audit straight stretches at standing eye height (`Z + 68 HU`); a straight `1,800+ HU` bridge or road creates an oppressive sniper sightline unless interrupted by arches, cover, or elevation changes.
-4. **Eliminate unintended cliff ledges & seal every non-playable high surface with `TOOLS/TOOLSPLAYERCLIP`.** Never leave narrow mid-height ledges running along outer perimeter walls (which connect first spawn to last spawn as unfair flank highways). Build sheer full-height canyon walls (e.g., two-strata `ROCKWALL004` + `ROCKWALL006` up to uniform `Z = 720 HU` with flush sealed corners) and cap every non-playable mountain mesa, outer canyon rim, spawn gable roof, non-walkable shed/annex roof, overhead archway, conveyor, and tunnel roof with `TOOLS/TOOLSPLAYERCLIP` up to the skybox ceiling (`Z = skybox_max`) so neither team can rocket-jump or build Sentries on unplayable high ground — while keeping intentional ramp-fed high-ground decks walkable. For skyline foliage on flat mesas, use real-trunk trees (`tree01.mdl`, `tree02.mdl` at `Z = mesa_top` — avoid trunkless `tree_pine01.mdl`, which dips `-24.5 HU` below origin).
-5. **Fill every dead void and trench between stacked switchbacks.** When folding a double-S track back on itself at different elevations (e.g., `Z=160` quarry beside a `Z=320` finale), extend dividing mountain spines flush to the outer canyon rims and adjacent plateaus — never leave narrow `64–256 HU` cracks or enclosed `Z=0` pits between zones.
-6. **Make buildings, gantries & landmarks part of the level fabric.** Avoid standalone 4-wall sheds stranded on open slabs or floating overhead conveyors/bridges (always anchor overhead spans into solid cliffs and steel I-beam support columns). Use pitched/gabled roofs (`add_ramp` wedge pairs), overhangs, recessed doorways, awnings (`models/props_trainyard/awning001.mdl`), windows (`models/props_2fort/window004.mdl`, placed strictly on solid wall bays clear of doorway spans), chimneys, low handrails (`models/props_trainyard/handrail128.mdl` with `solid=0` — never giant 192-HU-tall `sniper_fence01.mdl` as a roof railing), and warm indoor point lights (`255 215 155 320–420`) contrasting against cool outdoor sky ambient. Always verify giant industrial landmark props with `tf2-forge assets info` (e.g. prefer `loading_tower.mdl` / `silo001.mdl` over 3D-skybox-scale `blast_furnace001.mdl` at `1,208 × 1,251 HU`) so props never pierce outer canyon walls or skybox ceilings.
+- **Target scale & macro-layout**: **11,500–17,000 HU** total track length organized around **one dominant landform** with a distinct macro-plan (do NOT stamp the same bottom-left → 90° serpentine → right-hand layout onto every map!). Allow **at most ONE rectangular gate-over-rail checkpoint per map** — place CPs on curves, open quays, plazas, beside buildings, or inside split-level halls.
+- **Architectural evidence of diagonal replanning**: Diagonal track segments (`20°–45°`) MUST be echoed in **occupied building footprints, flanking routes, rooflines, and terrain** — not just a slanted track pasted inside a rectangular box perimeter!
+- **Spatial playability targets (measured on walkable space)**:
+  - **Walkable area per HU of track**: **`>= 1,050 HU²/HU`** (wide multi-lane arenas & flanking rooms, not narrow trench corridors!)
+  - **Single-lane track**: **`<= 35–40%`** (give flanks real parallel width and separate destinations with their own health/ammo/high-ground reward!)
+  - **Area `> 512 HU` off-track**: **`>= 25%`** (true side buildings, yards, upper galleries, and deep flanks)
+  - **Area `> 80 HU` below track**: **`>= 5–10%`** (walkable gorges, lower dockside flanks, underpasses, and basins for Soldiers/Demos/Spies!)
+  - **Axis-aligned track**: Target **`<= 60%`** strictly N/S/E/W (matching Valve's `40–60%`!) by planning **at least one major leg (`20°–45°` diagonal/curved)** off-axis! Do NOT leave `80–85%` of the track strictly N/S/E/W!
+- **Checkpoint rhythm, grades & rail orientation**: `2,200–4,200 HU` per CP (`CP 1 >= 2,000 HU`), `max_speed=100.0` (50/70/90 HU/s), cart climbs `1:3–1:4` (`14°–18.4°`), **all pedestrian ramps `<= 1:2` (`<= 26.6°`)**, and `<= 78–82%` level track. Never paint 2D `CONCRETE_TRACK001` underneath 3D steel rails. Always verify actual **MDL rail-head orientation AND continuous steel coverage** (`track_straight_32.mdl` runs along local **+X**, whereas `64/128/256` run along local **+Y**; merge adjacent `< 16 HU` micro-segments so curves never leave steel gaps!).
 
 ---
 
-## 3. Chokepoints, Flanks, Spawn Flow & Finales
+## 2. Valve Spawn-Walk Timing & Setup Rules (CRITICAL GAMEPLAY CONTRACT!)
 
-Specify every checkpoint as a real TF2 combat problem:
+The #1 gameplay killer in custom Payload maps is **mistimed spawn handoffs** where BLU spawns closer to a contested CP than RED does, causing CP 2 or CP 3 to roll immediately before Engineers can set up!
 
-1. **True 3-lane chokepoints**:
-   - **Main Cart Lane**: Framed by an architectural gatehouse, truss bridge, or tunnel portal.
-   - **Tactical Flank Route**: Must change the defender's facing or emerge from a *different angle* — a parallel ramp 250 HU beside the main ramp that defenders can cover from the same spot is not a real flank.
-   - **Contestable High Ground**: Accessible to *both* teams via readable full-width ramps/stairs, with cover that limits long cross-arena sightlines.
-2. **Validate route topology & pit escapability from geometry (never trust comments!)**:
-   - Never embed a flank ramp inside a solid platform or cliff brush — and **never overlap a ramp underneath a catwalk/deck slab** (split the upper deck cleanly where the ramp top meets it so players don't smash their heads into the underside!). Verify with coordinates and 3D preview that every stairwell/underpass ramp is 100% clear of adjacent rock spines, platform slabs, and decorative rock props.
-   - Give lowered underpass/ravine flanks **two-way exits** (ramps back up to both approaching and forward plateaus) so players who drop down can never get soft-locked.
-   - Verify headroom (`>= 128 HU` for players, `>= 256 HU` for Lil' Chew Chew) and walking clearance (`>= 128 HU` doorways/hallways) at every transition.
-3. **Plan Valve-spec spawn progression, sliding doors & solid foundations (modeled on `pl_frontier_final` & `pl_odyssey`)**:
-   - Never leave initial + forward spawns enabled simultaneously! When a checkpoint unlocks a forward BLU spawn or fallback RED spawn on `OnCapTeam2`, always **`Disable` the old room's `info_player_teamspawn`s** while enabling the new room's spawns, `func_respawnroom`, `func_respawnroomvisualizer`, `trigger_multiple` door trigger, and `func_regenerate` (keep the old room's door trigger enabled so teammates still inside can walk out cleanly).
-   - Build **every** spawn room (initial, forward, and fallback) via `m.add_spawn_room(..., include_door=True, include_resupply=True, spawn_count=12, start_disabled=...)` so every spawn has a team-filtered sliding `func_door` (`spawnflags="32"`, `wait="-1"`) + `trigger_multiple` (`OnStartTouch` → `Open`, `OnEndTouchAll` → `Close`) + `filter_activator_tfteam`, visualizer, always-active `func_regenerate` (`StartDisabled="0"`), and 12+ slots for 12v12.
-   - **Shared/flipping mid spawns (Valve `pl_upward` pattern)**: Never stack two `func_respawnroomvisualizer` brushes (one RED + one `StartDisabled="1"` BLU) in the same doorway! In TF2, `func_respawnroomvisualizer` ignores `StartDisabled` for `solid_to_enemies` collision, so a disabled BLU visualizer traps RED players inside their own spawn. Always use **one** `func_respawnroom` + **one** `func_respawnroomvisualizer` and send `SetTeam 3` to the `func_respawnroom` on CP capture.
-   - **Setup timer unlock**: On `team_round_timer` `OnSetupFinished`, fire both `door_trigger -> Enable` AND `door -> Open` so BLU players pressed against the gate at `0:00` walk straight out without needing to back up and re-trigger.
-   - Tune team respawn wave times on CP captures (`tf_gamerules` `SetBlueTeamRespawnWaveTime` / `SetRedTeamRespawnWaveTime`), just like `pl_frontier_final` and `pl_odyssey`.
-   - Extend elevated forward spawn floors solidly down to `Z=0` and flush against adjacent plazas/cliffs so no edge cracks or dead pits form around or beneath the spawn building.
-4. **Make the finale geometrically special — and pit-safe**:
-   - Split the finale platform around a **real recessed bomb pit or receiving chamber** (not just curbs drawn on a flat slab!), with glowing pit lighting, an industrial crane/silo installation, sheltered BLU staging cover, and a contestable RED defender balcony.
-   - Any recessed bomb pit deeper than `56 HU` without stairs out **must** include a lethal `trigger_hurt` (`damage="1000"`, `damagetype="32"`, `spawnflags="1"`) on the pit floor so non-explosive classes can never get trapped inside it.
-5. **Color-code progression**:
-   - Transition palettes deliberately from **BLU industrial** (`COALMINES/BLUE_WALL*`, cool concrete, harbor metal) → **Neutral sunlit quarry/canyon** (`NATURE/DIRTGROUND_CANYON`, limestone, timber) → **RED stronghold** (`COALMINES/RED_BEAM*`, `BRICK/WALL028`, `METAL/METALROOF005A`, amber indoor lighting).
+- **RED vs BLU Walk Ratio Rule**: From **Stage 2 onward (CP 2, CP 3, CP 4)**, **RED's walking distance to the contested checkpoint MUST be `<= 0.60×` BLU's walking distance** (official Valve range: **`0.18–0.49×`**!).
+- **Core Handoff Invariants**:
+  1. **BLU must NEVER spawn ahead of or closer to the contested point than RED!**
+  2. **A RED defending spawn retreats ONLY when the point it defends actually falls** (e.g., RED holds the mid/forward spawn through CP 2 or CP 3 until that point is captured, and BLU's forward spawn unlocks ONLY after capturing the checkpoint that makes it safe — never unlock a CP 3 BLU forward spawn on CP 2 while RED has already fallen back to CP 4!).
+  3. **Setup time**: Set **`setup_length = 60`** (60–70s, matching Valve's 60–70s standard — NOT 30s!) so RED Engineers have time to walk to CP 1 and build Level 3 defenses.
+  4. **Stage 1 Respawn Waves**: Set initial respawn wave times explicitly on round start via `logic_auto` -> `tf_gamerules` (`SetBlueTeamRespawnWaveTime`, `SetRedTeamRespawnWaveTime`), then update on each CP capture.
+  5. **Require a Spawn-to-Checkpoint Walk Table** in your audit output showing `(BLU walk HU, RED walk HU, RED/BLU ratio)` for every CP stage (`CP 1..4`)!
+- **Multi-Exit Properly Spaced Spawns**:
+  - Replace `add_spawn_room`'s narrow doorway rows with 12 explicit `m.add_team_spawn(...)` slots on a **`>= 64–72 HU` grid** across the room floor (`>= 24 HU` hull clearance from all walls, lockers, and furniture!).
+  - Give initial BLU and final RED spawns **`>= 2` independently screened sliding-door exits** sharing the same `respawnroomname`, each opening onto a **`>= 192 × 192 HU` continuous level exterior apron**.
+  - On `team_round_timer` `OnSetupFinished`, fire `Enable` on door triggers AND `Open` on **all** initial BLU exit doors.
+  - For shared flipping mid spawns (`pl_upward` pattern), use **one** `func_respawnroom` + **one** `func_respawnroomvisualizer` per doorway and send `SetTeam 3` + 1s RED eviction teleport on capture.
 
 ---
 
-## 4. Technical `tf2-forge` Payload Contracts
+## 3. Sightlines, Counterplay & Ban on Freestanding Blank Baffles
 
-Use `MapBuilder.add_payload_system(...)` in `src/tf2_forge/maps/builder.py` rather than hand-wiring entities:
+**DO NOT enforce a blind 1,800-HU hard sightline ban by dropping blank freestanding walls in front of players!**
+Empirical measurements of Valve's 5 official maps show **37–65% of standing positions see `> 1,800 HU`** (with maxima of `3,188–4,345 HU`)! Valve answers long sightlines with **tactical cover, elevation shifts, and flanking routes that threaten the Sniper**, NOT blank concrete slabs!
 
-- **Cart choice**: `cart_style="lilchewchew"` builds Frontier's articulated 2-car train (`pl_train` engine + `pl_flatbed` riding car with 4 `trainwheel001.mdl` wheels and walkable 14-HU rear toe-rail + `tf_glow` BLU silhouette + dual golden `point_spotlight` headlights + `env_spark` rail sparks). `cart_style="bomb"` builds a compact stock bomb cart. Note: `lilchewchew_v3.mdl` uses `angles="0 0 0"` in VMF (its `idle` root bone aligns it along `+X` in-game even though its un-animated `.vvd` bind pose appears rotated 90° in static preview — do not rotate `pl_chewchew_body` away from `0 0 0`).
-- **Start clearance**: For `cart_style="lilchewchew"`, `pl_flatbed_start` spawns `218 HU` behind `path_points[0]` (flatbed rear reaches `~332 HU` behind `path_points[0]`). Leave at least **`360 HU`** of clear track behind `path_points[0]` in front of BLU spawn!
-- **90° curved steel rails**: Flat 90° corners whose incoming and outgoing segments are each `>= 120 HU` automatically snap to an exact `R = 100 HU` circular arc matching Valve's `models/props_mining/track_arc_90degree_128.mdl`! Avoid corners shorter than `160 HU` from adjacent ramps or turns.
-- **Portal clearance**: Every gatehouse, tunnel, or overhead bridge spanning Lil' Chew Chew must have at least **`320 HU` width × `256 HU` height** clearance above the track floor.
-- **Multi-CP wiring & rollback guards**: `add_payload_system` automatically chains `team_previouspoint_3_0`, `OnCapTeam2 -> pl_cap_area,SetControlPoint`, `team_train_watcher`, and Valve `pl_frontier_final`-spec articulated rollback guards (`pl_rollback_stop` + per-CP `filter_activator_name` for `pl_train` + `logic_branch` guards) so the cart never rolls backwards past the last capped checkpoint or start. Never disable a `path_track` behind a CP while `pl_flatbed` is still crossing it.
+- **Ban freestanding sightline baffles**: Every sightline-breaking structure MUST be a real inhabited building (with windows, doors, and a walkable interior/flank), sculpted terrain, or purposeful industrial structure — NEVER a blank wall slab sitting in the middle of an approach!
+- **Sightline target**: Allow **35–60% of positions to see `> 1,800 HU`** (max `~3,500–4,000 HU`), provided every long sightline has:
+  1. Stopping cover near the cart every `400–800 HU`
+  2. A genuine flank route (`160–320 HU` wide) that threatens whoever holds the sightline and forces defenders to **turn (`>= 60°–90°`)**
+  3. Zero sightlines directly from spawn doors to the final objective.
+- **Checkpoint Sign Visibility Rule (Verify Sign Exists FIRST + Multi-Ray Front-Face `>= 60%` over final `1,500 HU`)**:
+  - Verify **every** checkpoint (`CP 1..4`) actually has an authored checkpoint sign BEFORE computing visibility!
+  - Test **multiple front-face sample points (5-point face grid)** with approach direction & front-facing check (so mounting brackets at model center don't falsely mask signs, and back-facing signs don't falsely pass!) — each checkpoint's primary sign MUST be unobstructed over **`>= 60%` of the cart's final `1,500 HU` approach** (never hidden behind baffles, crane hooks, posts, boulders, or closed finale shutters!).
+  - **Exact `sign_wood_cap001.mdl` MDL Skin Table**: `0 = A`, `1 = B`, `2 = C`, `3 = RED Cart`, `4 = BLU Cart`, `5 = BLU A`, `6 = BLU B`, `7 = BLU C` (`sign_wood_cap002` also defaults to `A` at `skin=0`). Verify compiled `sprp` skins directly!
 
 ---
 
-## 5. Verification & Visual Review Protocol
+## 4. Reserved Gameplay Exclusion Volumes & Solid Cover
 
-**Compile success proves geometry and assets — NOT traversal or gameplay.** Always verify across these stages:
+Define and enforce exclusion volumes BEFORE adding decorative geometry or props:
 
-0. **Pre-Compile 3D Preview & Pit Audit (`tf2-forge preview`)**:
-   ```powershell
-   .\.venv\Scripts\tf2-forge.exe preview maps/<pl_map>.py
-   ```
-   - Visually inspect tree/prop grounding, window alignment, outer rim corner seals, underpass ramp clearance, and zero dead `Z=0` pits before burning full TF2 compile/playtest time.
-   - If the user placed pins in `build/preview/<pl_map>.notes.json`, inspect each pin directly in **Textured mode** from the user's saved viewpoint via `?textured=1&pin=<pin_id>` (or `?look=ex,ey,ez,tx,ty,tz`).
+1. **Swept Cart, Articulated Train & Rider Volume (`<= 8 HU` steps, triangle-level mesh check)**:
+   - Test ALL clearance tiers against world brushes, `func_detail`, displacements (post-compile!), AND **rotated prop triangles** (solid AND `solid=0` — never vertex-only!) across **forward, centered, and rearward wheelbase pitch/orientation models**: physical train body (`124 HU` flatbed on `lilchewchew`), visible rotated cart mesh, standing rider (`+82 HU` above deck across center AND edges), `256×224` (`bomb`) / `320×256` (`lilchewchew`, `+360 HU` start tail) corridor, and curved-turn swing.
+   - **Articulated `lilchewchew` Self-Intersection & Grade-Easing Check**: Sweep locomotive and flatbed independently at their `218 HU` separation across every bend and grade reversal! Verify **zero engine-vs-flatbed rigid-body overlap on tight bends** (widen tight bend radii / add easing transitions) and **zero flatbed deck/rear-step/engine-lip terrain contact across grade reversals** (a 200 HU flatbed bridging a sharp crest/trough needs vertical easing beyond centerline tests!). Also verify train wheels align to the `±13.5 HU` rail gauge and tread elevation!
+2. **Real Solid Cover (NO Fake Cover & NO Soft-Lock Traps!)**:
+   - **Check `.phy` existence before relying on `solid=6`!** Models without a `.phy` file (e.g., `rock006*`, `wooden_barrier01`, `silo001`, `urban_crate001`, `small_substation1`, `mining_cart_supplies001`, `crane001`) remain **walk-through even with `solid=6`**! Use `solid=6` ONLY if a `.phy` exists (or pair with a solid clip brush / `solid=2` bounding-box collision)! Reserve `solid=0` strictly for foliage, overhead trim, thin railings, cables, and wall plaques.
+   - **MANDATORY walk-only (`<= 18 HU` step) AND jump-assisted bidirectional reachability re-check after enabling collision!** Never drop a solid prop inside a spawn exit or flank (blocking walk-only traversal forces players to jump over obstacles just to exit spawn!) and keep `>= 64 HU` clear at every doorway (`>= 96 HU` door opening width!).
+3. **Continuous-Surface Routes, Landings & Aprons**:
+   - Sweep a `48 × 48 × 82 HU` player hull continuously through every lane, flank, catwalk, ramp (`<= 1:2` / `26.6°`), `>= 128 × 128 HU` continuous-floor top & bottom landings, and `>= 192 × 192 HU` exterior spawn aprons.
+   - Zero props floating `> 10 HU` above support surfaces; zero pickups overlapping brushes, baffles, or rotated prop meshes.
 
-1. **Clean Build, Asset Audit & Fresh `.nav` Mesh**:
-   ```powershell
-   .\.venv\Scripts\tf2-forge.exe maps build maps/<pl_map>.py --profile fast --check-assets --json
-   .\.venv\Scripts\tf2-forge.exe maps nav maps/<pl_map>.py --launch --force --json
-   ```
-   Require `ok: true`, `leak_points: []`, zero asset errors, `bsp_size_matches: true`, and verify zero `.nav` areas remain on unplayable cliff tops/roofs after any geometry or player-clip change.
+---
 
-2. **Live Spawn-Exit & Flank-Walk Proof (`tf2-forge player`)**:
-   ```powershell
-   # Verify real BLU and RED players spawn cleanly and can walk out of spawn (not stuck in walls/corners!)
-   .\.venv\Scripts\tf2-forge.exe player test-spawn blu --json
-   .\.venv\Scripts\tf2-forge.exe player test-spawn red --json
+## 5. Valve Production Layers (Displacements, Overlays, 3D Skybox, Lighting & Climate)
 
-   # Walk a live player up a flank ramp or through a doorway to verify real traversal
-   .\.venv\Scripts\tf2-forge.exe player walk --to -540 -100 160 --to -300 200 160 --json
-   ```
+`MapBuilder` now natively supports all core Valve production layers — use ALL of them on every full-length map:
 
-3. **Automated Strict-Ride Capping Proof (`--camera chase --strict-ride`)**:
-   ```powershell
-   .\.venv\Scripts\tf2-forge.exe capture payload-run maps/<pl_map>.py --camera chase --strict-ride --timescale 3 --json
-   ```
-   Verify `reached_goal: true`, `progress_percent: 100.0`, all checkpoints in `checkpoints_reached`, and `bot_reteleports: 0` (proves BLU riders can genuinely cap from start to finale without stalling or falling off).
+| Production Layer | Target | Exact `MapBuilder` API |
+|---|---|---|
+| **Displacement Terrain** | **>= 10% of visible surface**, **<= 25% of visible cliffs as flat brushes**, `>= 50%` on playable ground, **`< 0.1 HU` world-space edge mismatch** on BOTH horizontal AND vertical compiled seams, `< 10%` buried, real `24–128 HU` relief! | `m.add_displacement_sheet(mins, maxs, material, nx=3, ny=3, face="top"|"north"|"south"|"east"|"west", height_fn=..., alpha_fn=..., feather_edges=True, power=3)` (always verify compiled world-space seams!) |
+| **Overlays (`info_overlay`)** | Every overlay **upright** (`StartV=1, EndV=0`, right-handed `basis_u`) and **`>= 60%` single-plane polygon-union covered** (`0` dead, `0` multi-plane spanning!) | `m.add_overlay(material, origin, basis_u=..., basis_v=..., basis_normal=..., half_u=..., half_v=..., strict=True)` (`strict=True` enforces `>= 60%` coplanar coverage!) |
+| **3D Skybox (`sky_camera`)** | Visible from **`>= 30%` of standing positions (never regress vs prior loop!)**, craggy `add_skybox_ridge` silhouettes (`texture_scale=0.0625`), all skybox props snapped to ground! | `m.add_3d_skybox(camera_origin=(0, 0, -4096), scale=16, fog_color=...)` + `m.add_skybox_ridge(..., seed=...)` |
+| **Detail Ground Sprites** | Match `detailvbsp` to biome (`detail_trainyard.vbsp` for forest grass, `detail_2fort.vbsp` for desert/badlands) | `MapBuilder(skyname=..., detailvbsp="detail_trainyard.vbsp", detailmaterial="detail/detailsprites_trainyard")` |
+| **HDR Tonemap Controller** | 1 per map | `m.add_tonemap_controller(origin, auto_exposure_min=0.75, auto_exposure_max=1.35, bloom_scale=0.35)` |
+| **Ropes & Light Glows** | `15–40` cables + `15–35` lamp halos | `m.add_rope(start, end, slack=96)` & `m.add_light_glow(origin, color=..., scale=0.35)` |
+| **Static Prop Lighting (`.vhv`)** | Automatic in `--profile final` | `vrad -both -final -StaticPropLighting -StaticPropPolys -TextureShadows` |
+| **Phase-Continuous Oblique Prisms** | Zero seam stretch on angled architecture/buttresses | `u_shift = (u_accum - dot_start / texture_scale) % 1024.0` |
 
-4. **Visual Inspection & Reference Comparison**:
-   ```powershell
-   # Broadcast cuts across every zone
-   .\.venv\Scripts\tf2-forge.exe capture payload-run <map> --camera director --timescale 3 --json
+### Lighting, Color-Temperature, Luminance & Climate Discipline
+- **Floor Lightmap Color & Luminance Balance**:
+  - Keep every checkpoint leg's **Red/Blue ratio in `0.7–1.7`** (never swing a leg by more than `0.4` in one pass — avoid over-correction!) AND **mean floor luminance in `0.3–2.0`** (NEVER flood a finale into a `3.8+` white-out OR over-cool a molten foundry below `0.8`!).
+  - Preserve a **stated color identity for each finale** (e.g., Foundry warm molten `1.2–1.6` from local pools; Glacier cool cyan core `0.7–1.0`; Canyon balanced Spytech `1.0–1.5` at `<= 1.5` luminance; Harbor coastal teal + warm dock lights `1.1–1.5`; Granary warm stone + hydro emerald `1.1–1.5`).
+- **Climate & Material Discipline**:
+  - Match rock, ground, and sun color to the biome! Never use warm orange desert rock (`rockwall004`/`006`) in arctic snow or coastal harbor zones; never use corrugated roof metal as walkable flooring!
+  - Cap any two rock textures at **`<= 25%`** of visible surfaces (break up terrain with `WorldVertexTransition` displacement blends, timber retaining walls, brick, painted metal, and overlays).
+  - Transition **team territory materials** visibly from **BLU industrial** (blue corrugated walls, concrete, cool steel) → **Neutral mid-zone** → **RED stronghold** (warm red wood/brick/trim, amber interiors).
+- **Valve-Spec Fog**: Start fog close (`fogstart=0–250`, `fogend=6000–9500`, `fogmaxdensity=0.85–1.0`) matching the skybox horizon so depth separation reads clearly across arenas!
+- **Visibility & Area Partitioning**: Remember **VVIS treats `func_areaportal`s as open** — solid world walls reduce VVIS PVS, while `func_areaportal`s cull runtime rendering between sealed areas. Track **PVS cluster concentration separately from visible triangle workload**: split the map into **`>= 3` large areas** (no single area holding `85–90%+` of clusters; Valve is `15–57%`), keep **PVS mean `< 25%` and p95 `< 45%`** using occupied world-brush buildings/terrain (never blank baffles!), and ensure **zero dead areaportals** compile to nothing!
 
-   # 4-direction 60 FPS surround recordings (also works on stock Valve references like pl_frontier_final & pl_odyssey!)
-   .\.venv\Scripts\tf2-forge.exe capture payload-run <map> --camera surround --timescale 3 --json
-   ```
-   - **Never accept invalid review captures**: Extract contact sheets (`ffmpeg ... tile=3x3`) and inspect them visually. Reject any capture stuck on a welcome screen, `info_observer_point`, or undercarriage view before claiming visual verification!
-   - **Separate traversal acceptance from combat acceptance**: An uncontested capping run proves cart physics and triggers — full playability still requires live playtesting of flank ramps, eye-level sightlines, respawn walks, and contested defense holds.
+---
+
+## 6. Distinctive Kinetic Finale Staging
+
+Every map's finale must be architecturally unique and unmistakable even with sound muted:
+1. **Approach visibility**: The destination centerpiece and its kinetic mechanism are readable from the final bend and framed cleanly by the finale `info_observer_point` (and welcome camera has clear LOS to its landmark/CP!).
+2. **Integrated `func_movelinear` architecture**: Movers MUST sit recessed inside real walls/machinery bays (never freestanding slabs!), NEVER cover a checkpoint sign when open, and NEVER clip curbs, ramps, or the cart!
+3. **Complete Travel Before `CaptureCurrentCP` (NOT Just `RoundWin`!)**:
+   - **CRITICAL TRAP**: `team_control_point_master` wins the round IMMEDIATELY when `CaptureCurrentCP` fires on the final checkpoint! Delaying only `RoundWin` does NOTHING if `CaptureCurrentCP` still fires at `0.0s`!
+   - Delay **`CaptureCurrentCP`** by **`0.6–1.0s`** (<= `1.0s`, while firing `round_timer -> Pause` at `0.0s` so BLU can never lose to timeout during the climax!) and pace `func_movelinear` speed/distance so movers complete **`>= 70%` of their travel BEFORE `CaptureCurrentCP`** fires, paired with `0.0–0.15s` open-air `env_explosion`, `env_shake`, `env_steam`, surge light, and klaxon!
+
+---
+
+## 7. Technical `tf2-forge` Payload Contracts & Verification
+
+Use `MapBuilder.add_payload_system(..., setup_length=60)` in `src/tf2_forge/maps/builder.py` for core cart/checkpoint/rollback wiring, then execute ALL 5 mandatory verification stages in `tf2-map-workflow/SKILL.md` (compiled-BSP spawn-walk table, walkable-space & lane-count metrics, triangle-level cart/rider & solid-cover checks, sign-visibility >= 60%, `vbsp.log` zero-"outside the map" & zero-dead-areaportal audit, lit render verification, and sequential live TF2 acceptance + `buildcubemaps`).

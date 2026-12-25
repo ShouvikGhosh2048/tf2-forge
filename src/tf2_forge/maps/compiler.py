@@ -432,7 +432,7 @@ def compile_map(
         if profile == "fast":
             vrad_cmd.extend(["-fast", "-bounce", "0", "-noextra"])
         else:
-            vrad_cmd.extend(["-both", "-final"])
+            vrad_cmd.extend(["-both", "-final", "-StaticPropLighting", "-StaticPropPolys", "-TextureShadows"])
         vrad_cmd.append(str(bsp_target))
 
         vrad_stage, _ = _run_stage(

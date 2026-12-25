@@ -6,9 +6,9 @@ import importlib.util
 import math
 import sys
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Any, Callable, Literal, Sequence
 
-from tf2_forge.maps.vmf import Brush, Entity, RampDirection, VMFMap, Vec3, _fmt_num, _fmt_vec3
+from tf2_forge.maps.vmf import Brush, DispInfo, Entity, RampDirection, Side, VMFMap, Vec3, _fmt_num, _fmt_vec3, plane_outward_normal
 
 TeamName = Literal["red", "blu"]
 CartStyle = Literal["lilchewchew", "bomb"]
@@ -40,8 +40,14 @@ class MapBuilder:
     - Standard corridor width: 192-256 HU; wall height: 192-320 HU; ceiling: 384-768 HU.
     """
 
-    def __init__(self, *, skyname: str = "sky_badlands_01") -> None:
-        self.vmf = VMFMap(skyname=skyname)
+    def __init__(
+        self,
+        *,
+        skyname: str = "sky_badlands_01",
+        detailvbsp: str = "detail_2fort.vbsp",
+        detailmaterial: str = "detail/detailsprites_2fort",
+    ) -> None:
+        self.vmf = VMFMap(skyname=skyname, detailvbsp=detailvbsp, detailmaterial=detailmaterial)
         self._counters: dict[str, int] = {}
 
     def _next_name(self, prefix: str) -> str:
@@ -197,31 +203,59 @@ class MapBuilder:
         )
 
         if use_3d_rails:
-            for idx in range(len(path_points) - 1):
+            # Merge consecutive non-skipped micro-segments (< 16 HU) so short curve
+            # fillets never drop steel rail coverage (e.g. two 15.2 HU segments -> 30.4 HU).
+            merged_segments: list[tuple[Vec3, Vec3]] = []
+            idx = 0
+            n_segs = len(path_points) - 1
+            while idx < n_segs:
                 if idx in skip:
+                    idx += 1
                     continue
-                x0, y0, z0 = path_points[idx]
-                x1, y1, z1 = path_points[idx + 1]
+                p_start = path_points[idx]
+                p_end = path_points[idx + 1]
+                seg_len = math.dist(p_start, p_end)
+                next_idx = idx + 1
+                while seg_len < 16.0 and next_idx < n_segs and next_idx not in skip:
+                    cand_end = path_points[next_idx + 1]
+                    cand_len = math.dist(p_start, cand_end)
+                    if cand_len > seg_len:
+                        p_end = cand_end
+                        seg_len = cand_len
+                        next_idx += 1
+                    else:
+                        break
+                if seg_len >= 8.0:
+                    merged_segments.append((p_start, p_end))
+                idx = next_idx
+
+            for (x0, y0, z0), (x1, y1, z1) in merged_segments:
                 dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
                 seg_len = math.sqrt(dx * dx + dy * dy + dz * dz)
-                if seg_len < 16.0:
+                if seg_len < 8.0:
                     continue
                 ux, uy, uz = dx / seg_len, dy / seg_len, dz / seg_len
                 horiz = math.hypot(dx, dy)
                 seg_yaw = math.degrees(math.atan2(dy, dx)) if horiz > 1e-4 else 0.0
                 slope_deg = math.degrees(math.atan2(dz, horiz)) if horiz > 1e-4 else 0.0
-                # `track_straight_*.mdl` length runs along local +Y, so yaw = seg_yaw - 90
-                # aligns local +Y along the segment; roll tilts local +Y upward along slopes.
-                prop_angles: Vec3 = (0.0, seg_yaw - 90.0, slope_deg)
 
                 dist = 0.0
                 remaining = seg_len
-                while remaining > 8.0:
+                while remaining > 4.0:
                     chosen_len, chosen_mdl = rail_pieces[-1]
                     for plen, pmdl in rail_pieces:
-                        if remaining >= plen - 8.0:
+                        if remaining >= plen - 4.0:
                             chosen_len, chosen_mdl = plen, pmdl
                             break
+                    if chosen_len == 32.0:
+                        # `track_straight_32.mdl` runs along local +X (X: -16..+16, rails at Y: ±13.5),
+                        # unlike 64/128/256 which run along local +Y. Pitch tilts +X downward in Source,
+                        # so pitch = -slope_deg aligns local +X upward along ascending grades.
+                        prop_angles: Vec3 = (-slope_deg, seg_yaw, 0.0)
+                    else:
+                        # `track_straight_64/128/256.mdl` run along local +Y, so yaw = seg_yaw - 90
+                        # aligns local +Y along the segment; roll tilts local +Y upward along slopes.
+                        prop_angles = (0.0, seg_yaw - 90.0, slope_deg)
                     if chosen_len >= seg_len:
                         center_d = seg_len * 0.5
                     else:
@@ -233,7 +267,7 @@ class MapBuilder:
                     py = y0 + uy * center_d
                     pz = z0 + uz * center_d + 2.0
                     self.add_prop(chosen_mdl, (px, py, pz), angles=prop_angles, solid=0)
-                    if center_d + chosen_len * 0.5 >= seg_len - 4.0:
+                    if center_d + chosen_len * 0.5 >= seg_len - 2.0:
                         break
                     dist += chosen_len
                     remaining = seg_len - dist
@@ -1249,6 +1283,27 @@ class MapBuilder:
             self.vmf.add_entity(branch)
             node_ent.add_connection("OnPass", filt_name, "TestActivator")
 
+        # Precompute safe downstream `DisablePath` triggers for non-final bomb-cart CPs:
+        # Firing `path_names[i - 1], DisablePath` at `delay=0` on `path_names[i]` deadlocks
+        # `func_tracktrain` (`wheels=50`) whenever a CP sits on a curved fillet (< 64 HU
+        # node spacing), because the front wheels trigger `OnPass` while the train origin
+        # is still traversing `path[i - 1] -> path[i]`. Instead, disable `path_names[i]`
+        # once the cart clears `>= 80 HU` past the CP (Valve's `pl_upward`/`pl_badwater` pattern).
+        disable_on_node: dict[int, list[str]] = {}
+        if cart_style != "lilchewchew":
+            for cp_idx, (cp_ord, _) in cp_by_node_idx.items():
+                if cp_ord == len(checkpoints) or cp_idx <= 0:
+                    continue
+                cum_fwd = 0.0
+                trig_idx: int | None = None
+                for k in range(cp_idx + 1, len(path_points)):
+                    cum_fwd += math.dist(path_points[k - 1], path_points[k])
+                    if cum_fwd >= 80.0:
+                        trig_idx = k
+                        break
+                if trig_idx is not None:
+                    disable_on_node.setdefault(trig_idx, []).append(path_names[cp_idx])
+
         for i, (px, py, pz) in enumerate(path_points):
             props: dict[str, str] = {
                 "targetname": path_names[i],
@@ -1265,13 +1320,14 @@ class MapBuilder:
             if i == 0 and cart_style == "lilchewchew":
                 _add_rollback_guard(node, 0, initially_armed=True)
 
+            for locked_node in disable_on_node.get(i, ()):
+                node.add_connection("OnPass", locked_node, "DisablePath", refire=1)
+
             if i in cp_by_node_idx:
                 cp_ordinal, cp_model_name = cp_by_node_idx[i]
                 is_final = cp_ordinal == len(checkpoints)
                 node.add_connection("OnPass", cap_area_name, "CaptureCurrentCP", refire=1)
                 node.add_connection("OnPass", cp_model_name, "Skin", "1", refire=1)
-                if i > 0 and cart_style != "lilchewchew":
-                    node.add_connection("OnPass", path_names[i - 1], "DisablePath", refire=1)
                 if not is_final:
                     if cart_style == "lilchewchew":
                         _add_rollback_guard(node, cp_ordinal, initially_armed=False)
@@ -1381,16 +1437,19 @@ class MapBuilder:
                     brushes=flatbed_brushes,
                 )
             )
-            # 4 authentic Frontier train wheels under the flatcar corners riding visibly on the steel rails
+            # 4 authentic Frontier train wheels under the flatcar seated on the ±13.5 HU rail gauge.
+            # `trainwheel001.mdl` spans X/Y ∈ [-18, +18], Z ∈ [0, 9]:
+            # roll=+90 maps local +Z -> -Y (origin wy=+18 spans [+9, +18], centered at +13.5);
+            # roll=-90 maps local +Z -> +Y (origin wy=-18 spans [-18, -9], centered at -13.5).
             for wx_off in (-56.0, 56.0):
-                for wy_off in (-38.0, 38.0):
+                for wy_off, w_roll in ((-18.0, "-90"), (18.0, "90")):
                     self.vmf.add_entity(
                         Entity(
                             classname="prop_dynamic",
                             properties={
                                 "parentname": flatbed_name,
-                                "origin": _fmt_vec3((fx0 + wx_off, fy0 + wy_off, z0 + 18.0)),
-                                "angles": "0 0 90",
+                                "origin": _fmt_vec3((fx0 + wx_off, fy0 + wy_off, z0 + 21.0)),
+                                "angles": f"0 0 {w_roll}",
                                 "model": "models/props_2fort/trainwheel001.mdl",
                                 "solid": "0",
                             },
@@ -1684,6 +1743,686 @@ class MapBuilder:
             "cart_props": cart_props,
             "round_timer": timer_name,
         }
+
+    # ------------------------------------------------------------------
+    # Production Polish: Displacements, Overlays, 3D Skybox, Tonemap, Ropes
+    # ------------------------------------------------------------------
+
+    def add_displacement_patch(
+        self,
+        mins: Vec3,
+        maxs: Vec3,
+        material: str,
+        *,
+        height_fn: Callable[[float, float], float] | None = None,
+        alpha_fn: Callable[[float, float], float] | None = None,
+        power: int = 3,
+        face: Literal["top", "north", "south", "east", "west"] = "top",
+        texture_scale: float = 0.25,
+        lightmapscale: int = 16,
+        label: str = "disp",
+    ) -> Brush:
+        """Create a real Source Engine displacement brush on one face (`top`/`north`/`south`/`east`/`west`).
+
+        Note: Displacement brushes do NOT seal the void in VBSP; always keep `add_skybox_shell`
+        outside them. For `face="top"`, `height_fn(x, y)` returns vertical displacement in HU (+Z)
+        and `alpha_fn(x, y)` returns `WorldVertexTransition` blend alpha in `[0, 255]`.
+        For vertical cliff faces, `height_fn(u_coord, z_coord)` returns outward protrusion in HU.
+        """
+        if power not in (2, 3, 4):
+            raise ValueError(f"Displacement power must be 2, 3, or 4 (got {power}).")
+        x0, y0, z0 = mins
+        x1, y1, z1 = maxs
+        brush = Brush.box(
+            mins,
+            maxs,
+            material="TOOLS/TOOLSNODRAW",
+            face_materials={face: material},
+            texture_scale=texture_scale,
+            lightmapscale=lightmapscale,
+            label=label,
+        )
+        # Map face -> (side_index in Brush.box, startposition, row_vec, col_vec, outward_normal)
+        # Brush.box face order: 0=top, 1=bottom, 2=west, 3=east, 4=north, 5=south.
+        # Source VBSP walks `row` along edge 0->1 from startposition in clockwise-outside face winding
+        # and `col` along edge 0->3 (so `row_vec x col_vec` points along `-outward_normal`).
+        face_spec: dict[str, tuple[int, Vec3, Vec3, Vec3, Vec3]] = {
+            "top": (0, (x0, y0, z1), (0.0, y1 - y0, 0.0), (x1 - x0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+            "west": (2, (x0, y0, z0), (0.0, y1 - y0, 0.0), (0.0, 0.0, z1 - z0), (-1.0, 0.0, 0.0)),
+            "east": (3, (x1, y1, z0), (0.0, y0 - y1, 0.0), (0.0, 0.0, z1 - z0), (1.0, 0.0, 0.0)),
+            "north": (4, (x0, y1, z0), (x1 - x0, 0.0, 0.0), (0.0, 0.0, z1 - z0), (0.0, 1.0, 0.0)),
+            "south": (5, (x1, y0, z0), (x0 - x1, 0.0, 0.0), (0.0, 0.0, z1 - z0), (0.0, -1.0, 0.0)),
+        }
+        side_idx, start, r_vec, c_vec, out_n = face_spec[face]
+        n_verts = (1 << power) + 1
+        normals: list[list[Vec3]] = []
+        distances: list[list[float]] = []
+        alphas: list[list[float]] = []
+        for r in range(n_verts):
+            fr = r / (n_verts - 1)
+            n_row: list[Vec3] = []
+            d_row: list[float] = []
+            a_row: list[float] = []
+            for c in range(n_verts):
+                fc = c / (n_verts - 1)
+                wx = start[0] + r_vec[0] * fr + c_vec[0] * fc
+                wy = start[1] + r_vec[1] * fr + c_vec[1] * fc
+                wz = start[2] + r_vec[2] * fr + c_vec[2] * fc
+                if face == "top":
+                    val = float(height_fn(wx, wy)) if height_fn is not None else 0.0
+                    alp = float(alpha_fn(wx, wy)) if alpha_fn is not None else 0.0
+                elif face in ("north", "south"):
+                    val = float(height_fn(wx, wz)) if height_fn is not None else 0.0
+                    alp = float(alpha_fn(wx, wz)) if alpha_fn is not None else 0.0
+                else:
+                    val = float(height_fn(wy, wz)) if height_fn is not None else 0.0
+                    alp = float(alpha_fn(wy, wz)) if alpha_fn is not None else 0.0
+                if val < 0.0:
+                    n_row.append((-out_n[0], -out_n[1], -out_n[2]))
+                    d_row.append(abs(val))
+                else:
+                    n_row.append(out_n)
+                    d_row.append(val)
+                a_row.append(max(0.0, min(255.0, alp)))
+            normals.append(n_row)
+            distances.append(d_row)
+            alphas.append(a_row)
+
+        brush.sides[side_idx].dispinfo = DispInfo(
+            power=power,
+            startposition=start,
+            normals=normals,
+            distances=distances,
+            alphas=alphas if alpha_fn is not None else None,
+        )
+        return self.vmf.add_world_brush(brush)
+
+    def add_displacement_sheet(
+        self,
+        mins: Vec3,
+        maxs: Vec3,
+        material: str,
+        *,
+        nx: int = 3,
+        ny: int = 3,
+        height_fn: Callable[[float, float], float] | None = None,
+        alpha_fn: Callable[[float, float], float] | None = None,
+        feather_edges: bool = True,
+        feather_width: float = 0.12,
+        power: int = 3,
+        face: Literal["top", "north", "south", "east", "west"] = "top",
+        texture_scale: float = 0.25,
+        lightmapscale: int = 16,
+        label: str = "disp_sheet",
+    ) -> list[Brush]:
+        """Build a sewn `nx x ny` grid of horizontal (`top`) OR vertical cliff displacements.
+
+        - For `face="top"`: tiles split along `(X, Y)` and `height_fn(x, y)` returns `+Z` displacement.
+        - For `face in ("north", "south")`: tiles split along `(X, Z)` (`nx` horizontal, `ny` vertical)
+          and `height_fn(x, z)` returns outward cliff protrusion.
+        - For `face in ("east", "west")`: tiles split along `(Y, Z)` (`nx` horizontal, `ny` vertical)
+          and `height_fn(y, z)` returns outward cliff protrusion.
+
+        Shared interior seams evaluate the identical `height_fn` at world coordinates so VBSP sews
+        adjacent tiles continuously. `feather_edges=True` tapers outer sheet edges cleanly to 0.
+        """
+        x0, y0, z0 = mins
+        x1, y1, z1 = maxs
+        n_u = max(1, nx)
+        n_v = max(1, ny)
+        fw = max(1e-3, min(0.49, feather_width))
+
+        if face == "top":
+            u0, u1, v0, v1 = x0, x1, y0, y1
+        elif face in ("north", "south"):
+            u0, u1, v0, v1 = x0, x1, z0, z1
+        else:
+            u0, u1, v0, v1 = y0, y1, z0, z1
+
+        su = max(1e-3, u1 - u0)
+        sv = max(1e-3, v1 - v0)
+        du = su / n_u
+        dv = sv / n_v
+
+        def _wrapped_height(u: float, v: float) -> float:
+            raw = float(height_fn(u, v)) if height_fn is not None else 0.0
+            if not feather_edges:
+                return raw
+            tu = min((u - u0) / su, (u1 - u) / su)
+            tv = min((v - v0) / sv, (v1 - v) / sv)
+            eu = min(1.0, max(0.0, tu / fw))
+            ev = min(1.0, max(0.0, tv / fw))
+            fu = eu * eu * (3.0 - 2.0 * eu)
+            fv = ev * ev * (3.0 - 2.0 * ev)
+            return raw * fu * fv
+
+        brushes: list[Brush] = []
+        for iu in range(n_u):
+            tu0 = u0 + iu * du
+            tu1 = u1 if iu == n_u - 1 else u0 + (iu + 1) * du
+            for iv in range(n_v):
+                tv0 = v0 + iv * dv
+                tv1 = v1 if iv == n_v - 1 else v0 + (iv + 1) * dv
+                if face == "top":
+                    b_min, b_max = (tu0, tv0, z0), (tu1, tv1, z1)
+                elif face in ("north", "south"):
+                    b_min, b_max = (tu0, y0, tv0), (tu1, y1, tv1)
+                else:
+                    b_min, b_max = (x0, tu0, tv0), (x1, tu1, tv1)
+                brushes.append(
+                    self.add_displacement_patch(
+                        b_min,
+                        b_max,
+                        material,
+                        height_fn=_wrapped_height,
+                        alpha_fn=alpha_fn,
+                        power=power,
+                        face=face,
+                        texture_scale=texture_scale,
+                        lightmapscale=lightmapscale,
+                        label=f"{label}_{iu}_{iv}",
+                    )
+                )
+        return brushes
+
+    def add_skybox_ridge(
+        self,
+        mins: Vec3,
+        maxs: Vec3,
+        material: str,
+        *,
+        peak_height: float = 128.0,
+        nx: int = 3,
+        ny: int = 2,
+        seed: float = 0.0,
+        height_fn: Callable[[float, float], float] | None = None,
+        alpha_fn: Callable[[float, float], float] | None = None,
+        power: int = 3,
+        texture_scale: float = 0.0625,
+        label: str = "sky_ridge",
+    ) -> list[Brush]:
+        """Build a craggy, multi-octave 3D-skybox displacement mountain/mesa ridge.
+
+        Uses `texture_scale=0.0625` by default so 1/16 skybox terrain renders at Valve-crisp
+        ~1 HU/texel rather than oversized boulder-scale gravel, and layers ridged multi-octave
+        harmonics so peaks read as eroded rock/alpine ridges rather than smooth domes.
+        """
+        x0, y0, _ = mins
+        x1, y1, _ = maxs
+        cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+        rx, ry = max(1e-3, (x1 - x0) * 0.5), max(1e-3, (y1 - y0) * 0.5)
+
+        def _craggy_ridge(x: float, y: float) -> float:
+            nx_u = (x - cx) / rx
+            ny_u = (y - cy) / ry
+            # Asymmetric ridge spine with secondary shoulder peaks & ridged-noise crags
+            env = max(0.0, 1.0 - nx_u * nx_u) * max(0.0, 1.0 - ny_u * ny_u)
+            if env <= 0.0:
+                return 0.0
+            spine = 1.0 - abs(math.sin(nx_u * 2.1 + seed * 1.3 + 0.35 * math.cos(ny_u * 2.4)))
+            oct1 = 0.55 + 0.45 * (spine ** 1.35)
+            oct2 = 0.18 * (1.0 - abs(math.sin(nx_u * 4.7 - ny_u * 3.1 + seed * 2.7)))
+            oct3 = 0.10 * math.cos(nx_u * 8.3 + ny_u * 6.9 + seed * 4.1)
+            return max(0.0, peak_height * (env ** 0.65) * max(0.12, oct1 + oct2 + oct3))
+
+        return self.add_displacement_sheet(
+            mins,
+            maxs,
+            material,
+            nx=nx,
+            ny=ny,
+            height_fn=height_fn if height_fn is not None else _craggy_ridge,
+            alpha_fn=alpha_fn,
+            feather_edges=True,
+            feather_width=0.14,
+            power=power,
+            face="top",
+            texture_scale=texture_scale,
+            lightmapscale=32,
+            label=label,
+        )
+
+    def add_overlay(
+        self,
+        material: str,
+        origin: Vec3,
+        *,
+        basis_u: Vec3 = (1.0, 0.0, 0.0),
+        basis_v: Vec3 = (0.0, 1.0, 0.0),
+        basis_normal: Vec3 = (0.0, 0.0, 1.0),
+        half_u: float = 64.0,
+        half_v: float = 64.0,
+        target_sides: Sequence[Side] | None = None,
+        target_brushes: Sequence[Brush] | None = None,
+        render_order: int = 0,
+        max_bind_dist: float = 4.0,
+        min_coverage: float = 0.60,
+        strict: bool = False,
+    ) -> Entity:
+        """Place an upright `info_overlay` decal bound to coplanar overlapping world brush faces.
+
+        Uses Source's upright V orientation (`StartV=1, EndV=0`), enforces a right-handed
+        `(basis_u, basis_v, basis_normal)` frame so wall signs/arrows are never mirrored,
+        restricts bound faces to a single consistent plane, and (when `strict=True`) enforces
+        actual 2D `(U, V)` union coverage >= `min_coverage` (default 60%).
+        """
+        n_len = math.sqrt(sum(c * c for c in basis_normal)) or 1.0
+        bn = (basis_normal[0] / n_len, basis_normal[1] / n_len, basis_normal[2] / n_len)
+        u_len = math.sqrt(sum(c * c for c in basis_u)) or 1.0
+        bu = (basis_u[0] / u_len, basis_u[1] / u_len, basis_u[2] / u_len)
+        v_len = math.sqrt(sum(c * c for c in basis_v)) or 1.0
+        bv = (basis_v[0] / v_len, basis_v[1] / v_len, basis_v[2] / v_len)
+
+        # Enforce right-handed (bu x bv) . bn >= 0 so text & arrows are never mirrored
+        cx = bu[1] * bv[2] - bu[2] * bv[1]
+        cy = bu[2] * bv[0] - bu[0] * bv[2]
+        cz = bu[0] * bv[1] - bu[1] * bv[0]
+        if cx * bn[0] + cy * bn[1] + cz * bn[2] < 0.0:
+            bu = (-bu[0], -bu[1], -bu[2])
+
+        def _side_polygon_3d(br: Brush, target_side: Side) -> list[Vec3]:
+            sn = plane_outward_normal(target_side.p1, target_side.p2, target_side.p3)
+            sn_len = math.sqrt(sn[0] * sn[0] + sn[1] * sn[1] + sn[2] * sn[2])
+            if sn_len < 1e-6:
+                return []
+            nx, ny, nz = sn[0] / sn_len, sn[1] / sn_len, sn[2] / sn_len
+            # Build orthonormal basis (t1, t2) on the side plane
+            ref = (1.0, 0.0, 0.0) if abs(nx) < 0.9 else (0.0, 1.0, 0.0)
+            t1x = ny * ref[2] - nz * ref[1]
+            t1y = nz * ref[0] - nx * ref[2]
+            t1z = nx * ref[1] - ny * ref[0]
+            t1_len = math.sqrt(t1x * t1x + t1y * t1y + t1z * t1z) or 1.0
+            t1 = (t1x / t1_len, t1y / t1_len, t1z / t1_len)
+            t2 = (
+                ny * t1[2] - nz * t1[1],
+                nz * t1[0] - nx * t1[2],
+                nx * t1[1] - ny * t1[0],
+            )
+            r = 65536.0
+            p0 = target_side.p1
+            poly: list[Vec3] = [
+                (p0[0] + r * (t1[0] + t2[0]), p0[1] + r * (t1[1] + t2[1]), p0[2] + r * (t1[2] + t2[2])),
+                (p0[0] + r * (-t1[0] + t2[0]), p0[1] + r * (-t1[1] + t2[1]), p0[2] + r * (-t1[2] + t2[2])),
+                (p0[0] + r * (-t1[0] - t2[0]), p0[1] + r * (-t1[1] - t2[1]), p0[2] + r * (-t1[2] - t2[2])),
+                (p0[0] + r * (t1[0] - t2[0]), p0[1] + r * (t1[1] - t2[1]), p0[2] + r * (t1[2] - t2[2])),
+            ]
+            for other in br.sides:
+                if other is target_side:
+                    continue
+                on = plane_outward_normal(other.p1, other.p2, other.p3)
+                on_len = math.sqrt(on[0] * on[0] + on[1] * on[1] + on[2] * on[2])
+                if on_len < 1e-6:
+                    continue
+                onx, ony, onz = on[0] / on_len, on[1] / on_len, on[2] / on_len
+                od = other.p1[0] * onx + other.p1[1] * ony + other.p1[2] * onz
+                clipped: list[Vec3] = []
+                n_pts = len(poly)
+                if n_pts == 0:
+                    return []
+                for i in range(n_pts):
+                    a = poly[i]
+                    b = poly[(i + 1) % n_pts]
+                    da = a[0] * onx + a[1] * ony + a[2] * onz - od
+                    db = b[0] * onx + b[1] * ony + b[2] * onz - od
+                    a_in = da <= 1e-3
+                    b_in = db <= 1e-3
+                    if a_in:
+                        clipped.append(a)
+                    if a_in != b_in and abs(da - db) > 1e-9:
+                        t = da / (da - db)
+                        clipped.append((
+                            a[0] + t * (b[0] - a[0]),
+                            a[1] + t * (b[1] - a[1]),
+                            a[2] + t * (b[2] - a[2]),
+                        ))
+                poly = clipped
+                if len(poly) < 3:
+                    return []
+            return poly
+
+        def _clip_poly_2d_box(poly2: list[tuple[float, float]]) -> list[tuple[float, float]]:
+            # Clip 2D convex polygon against [-half_u, half_u] x [-half_v, half_v]
+            planes = (
+                (1.0, 0.0, -half_u),   # u >= -half_u  -> -u - half_u <= 0
+                (-1.0, 0.0, -half_u),  # u <= half_u   ->  u - half_u <= 0
+                (0.0, 1.0, -half_v),   # v >= -half_v
+                (0.0, -1.0, -half_v),  # v <= half_v
+            )
+            cur = poly2
+            for ax, ay, lim in planes:
+                if len(cur) < 3:
+                    return []
+                nxt: list[tuple[float, float]] = []
+                m = len(cur)
+                for i in range(m):
+                    p = cur[i]
+                    q = cur[(i + 1) % m]
+                    dp = p[0] * ax + p[1] * ay - lim
+                    dq = q[0] * ax + q[1] * ay - lim
+                    p_in = dp >= -1e-6
+                    q_in = dq >= -1e-6
+                    if p_in:
+                        nxt.append(p)
+                    if p_in != q_in and abs(dp - dq) > 1e-9:
+                        t = dp / (dp - dq)
+                        nxt.append((p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])))
+                cur = nxt
+            return cur
+
+        def _poly2_area(poly2: list[tuple[float, float]]) -> float:
+            if len(poly2) < 3:
+                return 0.0
+            acc = 0.0
+            m = len(poly2)
+            for i in range(m):
+                x0, y0 = poly2[i]
+                x1, y1 = poly2[(i + 1) % m]
+                acc += x0 * y1 - x1 * y0
+            return abs(acc) * 0.5
+
+        def _point_in_poly2(u: float, v: float, poly2: list[tuple[float, float]]) -> bool:
+            m = len(poly2)
+            if m < 3:
+                return False
+            pos = neg = False
+            for i in range(m):
+                x0, y0 = poly2[i]
+                x1, y1 = poly2[(i + 1) % m]
+                cross = (x1 - x0) * (v - y0) - (y1 - y0) * (u - x0)
+                if cross > 1e-6:
+                    pos = True
+                elif cross < -1e-6:
+                    neg = True
+                if pos and neg:
+                    return False
+            return True
+
+        def _poly_union_coverage(polys: Sequence[list[tuple[float, float]]]) -> float:
+            if not polys:
+                return 0.0
+            overlay_area = max(1e-6, (2.0 * half_u) * (2.0 * half_v))
+            if len(polys) == 1:
+                return min(1.0, _poly2_area(polys[0]) / overlay_area)
+            # Stratified 16x16 midpoint sampling handles arbitrary overlapping convex polygons
+            n_grid = 16
+            covered = 0
+            for iu in range(n_grid):
+                u = -half_u + (iu + 0.5) * (2.0 * half_u / n_grid)
+                for iv in range(n_grid):
+                    v = -half_v + (iv + 0.5) * (2.0 * half_v / n_grid)
+                    if any(_point_in_poly2(u, v, poly) for poly in polys):
+                        covered += 1
+            return covered / float(n_grid * n_grid)
+
+        ox, oy, oz = origin
+        max_overlay_sides = 64  # Source OVERLAY_BSP_FACE_COUNT
+
+        def _eval_side(
+            br: Brush, s: Side, dist_limit: float
+        ) -> tuple[float, float, Vec3, float, list[tuple[float, float]], Side] | None:
+            if s.material.upper().startswith("TOOLS/"):
+                return None
+            sn = plane_outward_normal(s.p1, s.p2, s.p3)
+            sn_len = math.sqrt(sn[0] * sn[0] + sn[1] * sn[1] + sn[2] * sn[2])
+            if sn_len < 1e-5:
+                return None
+            snx, sny, snz = sn[0] / sn_len, sn[1] / sn_len, sn[2] / sn_len
+            # Require near-parallel receiver normal (within ~10 deg) so flat overlays never bind sloped ramps
+            if snx * bn[0] + sny * bn[1] + snz * bn[2] < 0.985:
+                return None
+            plane_d = s.p1[0] * snx + s.p1[1] * sny + s.p1[2] * snz
+            dist = abs((ox - s.p1[0]) * snx + (oy - s.p1[1]) * sny + (oz - s.p1[2]) * snz)
+            if dist > dist_limit:
+                return None
+            poly3 = _side_polygon_3d(br, s)
+            if len(poly3) < 3:
+                return None
+            poly2 = [
+                (
+                    (p[0] - ox) * bu[0] + (p[1] - oy) * bu[1] + (p[2] - oz) * bu[2],
+                    (p[0] - ox) * bv[0] + (p[1] - oy) * bv[1] + (p[2] - oz) * bv[2],
+                )
+                for p in poly3
+            ]
+            clipped2 = _clip_poly_2d_box(poly2)
+            area = _poly2_area(clipped2)
+            if area <= 1.0:
+                return None
+            return (area, dist, (snx, sny, snz), plane_d, clipped2, s)
+
+        def _select_coplanar(
+            hits: list[tuple[float, float, Vec3, float, list[tuple[float, float]], Side]],
+        ) -> list[tuple[float, float, Vec3, float, list[tuple[float, float]], Side]]:
+            if not hits:
+                return []
+            ref_n = hits[0][2]
+            ref_d = hits[0][3]
+            return [
+                item for item in hits
+                if (item[2][0] * ref_n[0] + item[2][1] * ref_n[1] + item[2][2] * ref_n[2]) >= 0.999
+                and abs(item[3] - ref_d) <= 2.0
+            ][:max_overlay_sides]
+
+        matched_sides: list[Side] = []
+        coverage = 0.0
+        if target_sides is not None:
+            side_owner: dict[int, Brush] = {}
+            for br in self.vmf.world_brushes:
+                for s in br.sides:
+                    side_owner[id(s)] = br
+            explicit_hits: list[tuple[float, float, Vec3, float, list[tuple[float, float]], Side]] = []
+            unowned: list[Side] = []
+            for s in target_sides:
+                owner = side_owner.get(id(s))
+                if owner is None:
+                    unowned.append(s)
+                    continue
+                res = _eval_side(owner, s, max_bind_dist if strict else max(max_bind_dist, 8.0))
+                if res is not None:
+                    explicit_hits.append(res)
+            if explicit_hits:
+                explicit_hits.sort(key=lambda item: (-item[0], item[1]))
+                coplanar = _select_coplanar(explicit_hits)
+                matched_sides = [item[5] for item in coplanar]
+                coverage = _poly_union_coverage([item[4] for item in coplanar])
+            elif unowned and not strict:
+                matched_sides = unowned
+                coverage = 1.0
+        else:
+            candidates = list(target_brushes) if target_brushes is not None else list(self.vmf.world_brushes)
+
+            def _find_overlapping(
+                dist_limit: float,
+            ) -> list[tuple[float, float, Vec3, float, list[tuple[float, float]], Side]]:
+                hits: list[tuple[float, float, Vec3, float, list[tuple[float, float]], Side]] = []
+                for br in candidates:
+                    for s in br.sides:
+                        res = _eval_side(br, s, dist_limit)
+                        if res is not None:
+                            hits.append(res)
+                hits.sort(key=lambda item: (-item[0], item[1]))
+                return hits
+
+            ranked = _find_overlapping(max_bind_dist)
+            if not ranked and not strict and max_bind_dist < 8.0:
+                ranked = _find_overlapping(8.0)
+
+            coplanar = _select_coplanar(ranked)
+            matched_sides = [item[5] for item in coplanar]
+            coverage = _poly_union_coverage([item[4] for item in coplanar])
+
+        if strict and (not matched_sides or coverage < min_coverage):
+            raise ValueError(
+                f"add_overlay({material!r}, {origin}) failed strict coverage check: "
+                f"matched={len(matched_sides)} faces, coverage={coverage:.1%} < {min_coverage:.0%} "
+                f"(within {max_bind_dist} HU)."
+            )
+
+        ent = Entity(
+            classname="info_overlay",
+            properties={
+                "origin": _fmt_vec3(origin),
+                "BasisOrigin": _fmt_vec3(origin),
+                "BasisNormal": _fmt_vec3(bn),
+                "BasisU": _fmt_vec3(bu),
+                "BasisV": _fmt_vec3(bv),
+                "StartU": "0",
+                "EndU": "1",
+                "StartV": "1",
+                "EndV": "0",
+                "uv0": _fmt_vec3((-half_u, -half_v, 0.0)),
+                "uv1": _fmt_vec3((-half_u, half_v, 0.0)),
+                "uv2": _fmt_vec3((half_u, half_v, 0.0)),
+                "uv3": _fmt_vec3((half_u, -half_v, 0.0)),
+                "material": material,
+                "RenderOrder": str(render_order),
+                "fademindist": "-1",
+                "fademaxdist": "0",
+            },
+            side_refs=matched_sides,
+        )
+        return self.vmf.add_entity(ent)
+
+    def add_3d_skybox(
+        self,
+        camera_origin: Vec3 = (0.0, 0.0, -4096.0),
+        *,
+        scale: int = 16,
+        fog_color: str = "185 198 214",
+        fog_start: float = 1200.0,
+        fog_end: float = 8500.0,
+        fog_maxdensity: float = 0.95,
+        box_half_xy: float = 1024.0,
+        box_z_min: float = -256.0,
+        box_z_max: float = 768.0,
+        floor_material: str = "TOOLS/TOOLSSKYBOX",
+    ) -> Entity:
+        """Create a sealed remote 3D skybox chamber with a `sky_camera` (`1/scale` world ratio)."""
+        cx, cy, cz = camera_origin
+        self.add_skybox_shell(
+            (cx - box_half_xy, cy - box_half_xy, cz + box_z_min),
+            (cx + box_half_xy, cy + box_half_xy, cz + box_z_max),
+            floor_material=floor_material,
+            wall_material="TOOLS/TOOLSSKYBOX",
+            ceiling_material="TOOLS/TOOLSSKYBOX",
+        )
+        cam = Entity(
+            classname="sky_camera",
+            properties={
+                "origin": _fmt_vec3(camera_origin),
+                "scale": str(scale),
+                "fogenable": "1",
+                "fogblend": "0",
+                "fogcolor": fog_color,
+                "fogcolor2": fog_color,
+                "fogdir": "1 0 0",
+                "fogstart": _fmt_num(fog_start),
+                "fogend": _fmt_num(fog_end),
+                "fogmaxdensity": _fmt_num(fog_maxdensity),
+                "use_angles": "0",
+            },
+        )
+        return self.vmf.add_entity(cam)
+
+    def add_tonemap_controller(
+        self,
+        origin: Vec3 = (0.0, 0.0, 288.0),
+        *,
+        name: str = "tonemap_global",
+        auto_exposure_min: float = 0.75,
+        auto_exposure_max: float = 1.35,
+        bloom_scale: float = 0.35,
+    ) -> Entity:
+        """Add an `env_tonemap_controller` + `logic_auto` configuring Valve HDR exposure & bloom."""
+        ctrl = self.vmf.add_entity(
+            Entity(
+                classname="env_tonemap_controller",
+                properties={"targetname": name, "origin": _fmt_vec3(origin)},
+            )
+        )
+        auto = Entity(
+            classname="logic_auto",
+            properties={"origin": _fmt_vec3((origin[0] + 16.0, origin[1], origin[2])), "spawnflags": "1"},
+        )
+        auto.add_connection("OnMapSpawn", name, "SetAutoExposureMin", _fmt_num(auto_exposure_min))
+        auto.add_connection("OnMapSpawn", name, "SetAutoExposureMax", _fmt_num(auto_exposure_max))
+        auto.add_connection("OnMapSpawn", name, "SetBloomScale", _fmt_num(bloom_scale))
+        self.vmf.add_entity(auto)
+        return ctrl
+
+    def add_rope(
+        self,
+        start: Vec3,
+        end: Vec3,
+        *,
+        slack: float = 96.0,
+        width: float = 2.0,
+        material: str = "cable/cable.vmt",
+        subdiv: int = 2,
+    ) -> tuple[Entity, Entity]:
+        """Add a hanging cable (`move_rope` -> `keyframe_rope`) between `start` and `end`."""
+        start_name = self._next_name("rope_start")
+        end_name = self._next_name("rope_end")
+        r_start = self.vmf.add_entity(
+            Entity(
+                classname="move_rope",
+                properties={
+                    "targetname": start_name,
+                    "origin": _fmt_vec3(start),
+                    "NextKey": end_name,
+                    "Slack": _fmt_num(slack),
+                    "Width": _fmt_num(width),
+                    "Subdiv": str(subdiv),
+                    "RopeMaterial": material,
+                    "TextureScale": "1",
+                    "PositionInterpolator": "2",
+                    "MoveSpeed": "64",
+                },
+            )
+        )
+        r_end = self.vmf.add_entity(
+            Entity(
+                classname="keyframe_rope",
+                properties={
+                    "targetname": end_name,
+                    "origin": _fmt_vec3(end),
+                    "Slack": _fmt_num(slack),
+                    "Width": _fmt_num(width),
+                    "Subdiv": str(subdiv),
+                    "RopeMaterial": material,
+                    "TextureScale": "1",
+                },
+            )
+        )
+        return r_start, r_end
+
+    def add_light_glow(
+        self,
+        origin: Vec3,
+        *,
+        color: str = "255 220 165",
+        scale: float = 0.35,
+        renderamt: int = 135,
+        model: str = "sprites/light_glow03.vmt",
+    ) -> Entity:
+        """Add a soft additive `env_sprite` halo at a light fixture."""
+        return self.vmf.add_entity(
+            Entity(
+                classname="env_sprite",
+                properties={
+                    "origin": _fmt_vec3(origin),
+                    "model": model,
+                    "rendermode": "9",
+                    "renderfx": "0",
+                    "renderamt": str(renderamt),
+                    "rendercolor": color,
+                    "scale": _fmt_num(scale),
+                    "GlowProxySize": "8",
+                    "HDRColorScale": "0.7",
+                    "spawnflags": "1",
+                },
+            )
+        )
 
     def build(self) -> VMFMap:
         return self.vmf

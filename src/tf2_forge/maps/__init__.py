@@ -3,7 +3,7 @@
 from tf2_forge.maps.builder import MapBuilder, load_map_script
 from tf2_forge.maps.compiler import CompileProfile, CompileResult, compile_map, safe_install_bsp
 from tf2_forge.maps.validate import Diagnostic, validate_vmf_assets, validate_vmf_structure
-from tf2_forge.maps.vmf import Brush, Connection, Entity, Side, VMFMap, Vec3
+from tf2_forge.maps.vmf import Brush, Connection, DispInfo, Entity, Side, VMFMap, Vec3
 
 __all__ = [
     "Brush",
@@ -11,6 +11,7 @@ __all__ = [
     "CompileResult",
     "Connection",
     "Diagnostic",
+    "DispInfo",
     "Entity",
     "MapBuilder",
     "Side",
