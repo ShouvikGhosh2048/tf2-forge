@@ -967,7 +967,7 @@ def build_preview_scene(
 
             if include_prop_meshes and effective_catalog is not None:
                 for model_key in sorted(unique_models_bsp):
-                    mesh = extract_mdl_mesh(effective_catalog, model_key, preferred_lod=2, max_triangles=1200)
+                    mesh = extract_mdl_mesh(effective_catalog, model_key, preferred_lod=2, max_triangles=6000)
                     if mesh is not None:
                         prop_meshes[model_key] = mesh.to_dict()
 

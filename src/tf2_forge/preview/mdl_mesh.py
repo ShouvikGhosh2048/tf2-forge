@@ -116,9 +116,9 @@ def _parse_mdl_materials(mdl_bytes: bytes, catalog: AssetCatalog | None = None) 
 def _parse_mdl_header_and_meshes(mdl_bytes: bytes) -> tuple[
     tuple[float, float, float],
     tuple[float, float, float],
-    list[list[tuple[int, list[tuple[int, int]]]]],
+    list[list[tuple[int, list[tuple[int, int, tuple[int, ...]]]]]],
 ]:
-    """Read `.mdl` bbox + bodypart -> model -> `(model_base_vert, [(mesh_vert_offset, mat_idx)])`."""
+    """Read `.mdl` bbox + bodypart -> model -> `(model_base_vert, [(mesh_vert_offset, mat_idx, lod_vert_counts)])`."""
     if len(mdl_bytes) < 240 or mdl_bytes[:4] != b"IDST":
         raise ValueError("Invalid MDL header (expected IDST).")
 
@@ -136,7 +136,7 @@ def _parse_mdl_header_and_meshes(mdl_bytes: bytes) -> tuple[
         mins, maxs = (-16.0, -16.0, 0.0), (16.0, 16.0, 32.0)
 
     num_bodyparts, bodypart_index = struct.unpack_from("<ii", mdl_bytes, 232)
-    bodyparts: list[list[tuple[int, list[tuple[int, int]]]]] = []
+    bodyparts: list[list[tuple[int, list[tuple[int, int, tuple[int, ...]]]]]] = []
 
     if num_bodyparts <= 0 or bodypart_index <= 0 or bodypart_index >= len(mdl_bytes):
         return mins, maxs, bodyparts
@@ -146,7 +146,7 @@ def _parse_mdl_header_and_meshes(mdl_bytes: bytes) -> tuple[
         if bp_off + 16 > len(mdl_bytes):
             break
         _name_idx, num_models, _base, model_index = struct.unpack_from("<iiii", mdl_bytes, bp_off)
-        models_out: list[tuple[int, list[tuple[int, int]]]] = []
+        models_out: list[tuple[int, list[tuple[int, int, tuple[int, ...]]]]] = []
         for m_i in range(min(num_models, 64)):
             m_off = bp_off + model_index + m_i * 148
             if m_off < 0 or m_off + 92 > len(mdl_bytes):
@@ -154,17 +154,35 @@ def _parse_mdl_header_and_meshes(mdl_bytes: bytes) -> tuple[
             # mstudiomodel_t: 64s name, i type, f radius, i nummeshes, i meshindex, i numverts, i vertindex
             num_meshes, mesh_index, _num_verts, vert_index = struct.unpack_from("<iiii", mdl_bytes, m_off + 72)
             base_vert = vert_index // _VVD_VERTEX_SIZE if vert_index >= 0 else 0
-            mesh_info: list[tuple[int, int]] = []
+            mesh_info: list[tuple[int, int, tuple[int, ...]]] = []
             for mesh_i in range(min(num_meshes, 128)):
                 me_off = m_off + mesh_index + mesh_i * 116
                 if me_off < 0 or me_off + 16 > len(mdl_bytes):
                     break
-                mat_idx, _mi, _mv, m_vert_offset = struct.unpack_from("<iiii", mdl_bytes, me_off)
-                mesh_info.append((m_vert_offset, mat_idx))
+                mat_idx, _mi, m_num_verts, m_vert_offset = struct.unpack_from("<iiii", mdl_bytes, me_off)
+                if me_off + 84 <= len(mdl_bytes):
+                    lod_counts = struct.unpack_from("<8i", mdl_bytes, me_off + 52)
+                else:
+                    lod_counts = (max(0, m_num_verts),) + (0,) * 7
+                mesh_info.append((m_vert_offset, mat_idx, lod_counts))
             models_out.append((base_vert, mesh_info))
         bodyparts.append(models_out)
 
     return mins, maxs, bodyparts
+
+
+def _vvd_fixup_info(vvd_bytes: bytes) -> tuple[bool, int]:
+    """Return `(has_fixups, num_lods)` from a VVD header."""
+    if len(vvd_bytes) < _VVD_HEADER_STRUCT.size:
+        return False, 1
+    fields = _VVD_HEADER_STRUCT.unpack_from(vvd_bytes, 0)
+    if fields[0] != b"IDSV":
+        return False, 1
+    num_lods = max(1, min(fields[3], 8))
+    num_fixups = fields[12]
+    fixup_start = fields[13]
+    has_fixups = num_fixups > 0 and 0 < fixup_start < len(vvd_bytes)
+    return has_fixups, num_lods
 
 
 def _parse_vvd_vertices(vvd_bytes: bytes, target_lod: int) -> list[tuple[float, float, float, float, float, float, float, float]]:
@@ -211,11 +229,14 @@ def _parse_vvd_vertices(vvd_bytes: bytes, target_lod: int) -> list[tuple[float, 
 
 def _extract_vtx_triangles(
     vtx_bytes: bytes,
-    mdl_bodyparts: list[list[tuple[int, list[tuple[int, int]]]]],
+    mdl_bodyparts: list[list[tuple[int, list[Any]]]],
     mdl_materials: list[str],
     vvd_verts: list[tuple[float, float, float, float, float, float, float, float]],
     target_lod: int,
     max_triangles: int,
+    *,
+    vvd_has_fixups: bool = False,
+    vvd_lod: int | None = None,
 ) -> tuple[list[float], list[float], list[float], list[int], list[dict[str, Any]]]:
     """Decode `.dx90.vtx` strip groups into compact indexed triangles + UVs + per-material submeshes."""
     if len(vtx_bytes) < _VTX_HEADER_STRUCT.size:
@@ -228,6 +249,22 @@ def _extract_vtx_triangles(
     bodypart_off = hdr[9]
     if num_bodyparts <= 0 or bodypart_off < 0:
         return [], [], [], [], []
+
+    effective_vvd_lod = target_lod if vvd_lod is None else vvd_lod
+    # When VVD uses fixup tables at LOD > 0, `_parse_vvd_vertices` compacts the buffer to
+    # `numLODVertexes[lod]` vertices per mesh in `(bodypart, model, mesh)` order. Compute
+    # exact compacted per-mesh vertex bases instead of using LOD-0 `model_base_vert + m_vert_off`.
+    fixup_mesh_bases: dict[tuple[int, int, int], int] = {}
+    if vvd_has_fixups and effective_vvd_lod > 0:
+        running_vert = 0
+        for bp_idx, bp_models in enumerate(mdl_bodyparts):
+            for mod_idx, (_mbv, mod_meshes) in enumerate(bp_models):
+                for me_idx, entry in enumerate(mod_meshes):
+                    fixup_mesh_bases[(bp_idx, mod_idx, me_idx)] = running_vert
+                    if len(entry) >= 3 and 0 <= effective_vvd_lod < len(entry[2]):
+                        running_vert += max(0, int(entry[2][effective_vvd_lod]))
+        if running_vert <= 0:
+            fixup_mesh_bases.clear()
 
     positions: list[float] = []
     normals: list[float] = []
@@ -270,6 +307,8 @@ def _extract_vtx_triangles(
         if vtx_num_lods <= 0:
             continue
         lod_i = max(0, min(target_lod, vtx_num_lods - 1))
+        if vvd_has_fixups and effective_vvd_lod > 0 and lod_i != effective_vvd_lod:
+            return [], [], [], [], []
         lod_pos = m_pos + vtx_lod_off + lod_i * _VTX_LOD_STRUCT.size
         if lod_pos < 0 or lod_pos + _VTX_LOD_STRUCT.size > len(vtx_bytes):
             continue
@@ -282,8 +321,9 @@ def _extract_vtx_triangles(
             if mesh_pos < 0 or mesh_pos + _VTX_MESH_STRUCT.size > len(vtx_bytes):
                 break
             num_sgs, sg_off, _mflags = _VTX_MESH_STRUCT.unpack_from(vtx_bytes, mesh_pos)
-            m_vert_off, mat_idx = mdl_mesh_info[mesh_i]
-            mesh_vert_base = model_base_vert + m_vert_off
+            mesh_entry = mdl_mesh_info[mesh_i]
+            m_vert_off, mat_idx = mesh_entry[0], mesh_entry[1]
+            mesh_vert_base = fixup_mesh_bases.get((bp_i, m_i, mesh_i), model_base_vert + m_vert_off)
             mat_name = mdl_materials[mat_idx] if 0 <= mat_idx < len(mdl_materials) else ""
             sub_start = len(indices)
 
@@ -396,13 +436,22 @@ def extract_mdl_mesh(
             vvd_bytes = vvd_entry.read_bytes()
             vtx_bytes = vtx_entry.read_bytes()
             # Choose LOD: prefer `preferred_lod` if it exists and yields geometry, else LOD 0.
+            has_fixups, vvd_num_lods = _vvd_fixup_info(vvd_bytes)
             lod_candidates = (preferred_lod, 0) if preferred_lod > 0 else (0,)
             for lod_try in lod_candidates:
-                verts = _parse_vvd_vertices(vvd_bytes, lod_try)
+                vvd_lod = max(0, min(lod_try, vvd_num_lods - 1))
+                verts = _parse_vvd_vertices(vvd_bytes, vvd_lod)
                 if not verts:
                     continue
                 pos_arr, norm_arr, uv_arr, idx_arr, submeshes = _extract_vtx_triangles(
-                    vtx_bytes, bodyparts, mdl_materials, verts, lod_try, max_triangles=max_triangles
+                    vtx_bytes,
+                    bodyparts,
+                    mdl_materials,
+                    verts,
+                    lod_try,
+                    max_triangles=max_triangles,
+                    vvd_has_fixups=has_fixups,
+                    vvd_lod=vvd_lod,
                 )
                 if len(idx_arr) >= 3:
                     # Recompute exact tight bbox from actual mesh vertices when valid

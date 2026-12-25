@@ -698,6 +698,12 @@ class TestVMFGeometryAndValidation(unittest.TestCase):
         ds_conns = nodes["pl_path_5"].connections
         self.assertTrue(any(c.target == "pl_path_3" and c.input_name == "DisablePath" for c in ds_conns))
 
+        # Standard bomb cart must match Valve's pl_upward/pl_badwater orientation (+X travel -> yaw 180)
+        # and sit cleanly on the rail heads (`z0 + 32.0`, wheel bottoms at `z0 + 5.19 HU`).
+        cart = next(e for e in vmf.entities if e.properties.get("targetname") == "pl_bomb_cart")
+        self.assertEqual(cart.properties["angles"], "0 180 0")
+        self.assertEqual(cart.properties["origin"], "-400 0 32")
+
 
 if __name__ == "__main__":
     unittest.main()

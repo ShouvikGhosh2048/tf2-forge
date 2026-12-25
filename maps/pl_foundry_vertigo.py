@@ -346,17 +346,24 @@ def _add_stair_stringers(
     ascend_toward: str,
     mat: str = "METAL/IBEAM001",
     step_mat: str = "METAL/METALSTAIR001A",
+    sides: tuple[str, ...] | None = None,
     label: str = "stair_trim",
 ) -> None:
     """Add architectural side stringers & industrial curb lip along a smooth pedestrian ramp."""
     x0, y0, z0 = mins
     x1, y1, z1 = maxs
     if ascend_toward in ("+x", "-x"):
-        detail.append(Brush.wedge((x0, y0 - 8, z0), (x1, y0, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_s"))
-        detail.append(Brush.wedge((x0, y1, z0), (x1, y1 + 8, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_n"))
+        active = ("s", "n") if sides is None else sides
+        if "s" in active:
+            detail.append(Brush.wedge((x0, y0 - 8, z0), (x1, y0, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_s"))
+        if "n" in active:
+            detail.append(Brush.wedge((x0, y1, z0), (x1, y1 + 8, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_n"))
     else:
-        detail.append(Brush.wedge((x0 - 8, y0, z0), (x0, y1, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_w"))
-        detail.append(Brush.wedge((x1, y0, z0), (x1 + 8, y1, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_e"))
+        active = ("w", "e") if sides is None else sides
+        if "w" in active:
+            detail.append(Brush.wedge((x0 - 8, y0, z0), (x0, y1, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_w"))
+        if "e" in active:
+            detail.append(Brush.wedge((x1, y0, z0), (x1 + 8, y1, z1 + 12), ascend_toward=ascend_toward, material=mat, slope_material=step_mat, label=f"{label}_e"))
 
 
 def _add_recessed_furnace_mouth(
@@ -374,9 +381,9 @@ def _add_recessed_furnace_mouth(
     """Add an architectural steel-framed recessed blast-furnace mouth with glowing molten spill."""
     hw = width * 0.5
     if facing in ("+y", "-y"):
-        d = 20.0 if facing == "+y" else -20.0
-        y_back = cy - d
-        y_min, y_max = min(cy, y_back), max(cy, y_back)
+        d = 16.0 if facing == "+y" else -16.0
+        y_front = cy + d
+        y_min, y_max = min(cy, y_front), max(cy, y_front)
         detail.append(Brush.box((cx - hw - 16, y_min, z0), (cx - hw, y_max, z0 + height), material="METAL/IBEAM001", label=f"{label}_l"))
         detail.append(Brush.box((cx + hw, y_min, z0), (cx + hw + 16, y_max, z0 + height), material="METAL/IBEAM001", label=f"{label}_r"))
         detail.append(Brush.box((cx - hw - 16, y_min, z0 + height), (cx + hw + 16, y_max, z0 + height + 24), material="COALMINES/RED_BEAM1", label=f"{label}_top"))
@@ -385,9 +392,9 @@ def _add_recessed_furnace_mouth(
         yaw = 90.0 if facing == "+y" else 270.0
         _add_light_spot(m, (cx, ly, z0 + height * 0.65), pitch=-25.0, yaw=yaw, color="255 155 75 240", inner_cone=24, cone=48)
     else:
-        d = 20.0 if facing == "+x" else -20.0
-        x_back = cx - d
-        x_min, x_max = min(cx, x_back), max(cx, x_back)
+        d = 16.0 if facing == "+x" else -16.0
+        x_front = cx + d
+        x_min, x_max = min(cx, x_front), max(cx, x_front)
         detail.append(Brush.box((x_min, cy - hw - 16, z0), (x_max, cy - hw, z0 + height), material="METAL/IBEAM001", label=f"{label}_s"))
         detail.append(Brush.box((x_min, cy + hw, z0), (x_max, cy + hw + 16, z0 + height), material="METAL/IBEAM001", label=f"{label}_n"))
         detail.append(Brush.box((x_min, cy - hw - 16, z0 + height), (x_max, cy + hw + 16, z0 + height + 24), material="COALMINES/RED_BEAM1", label=f"{label}_top"))
@@ -415,6 +422,7 @@ def _add_walkable_building(
     door_height: float = 128.0,
     roof_deck: bool = False,
     roof_overhang: float | None = None,
+    include_floor: bool = False,
     gable_height: float = 0.0,
     gable_axis: str = "x",
     light_color: str = "255 224 175 340",
@@ -426,7 +434,7 @@ def _add_walkable_building(
     cx = (x0 + x1) * 0.5
     cy = (y0 + y1) * 0.5
 
-    if z0 > 0:
+    if include_floor and z0 > 0:
         m.add_box((x0, y0, z0 - 16.0), (x1, y1, z0), material=floor_mat, label=f"{label}_floor")
 
     roof_h = 16.0
@@ -550,6 +558,7 @@ def _add_dual_exit_spawn_room(
     spawn_grid: tuple[int, int] = (3, 4),
     spawn_yaw: float = 0.0,
     locker_pos: tuple[float, float, float, float],
+    include_floor: bool = False,
 ) -> dict[str, str | list[str]]:
     """Build a multi-exit TF2 spawn room with >=72 HU spawn grid and 2+ independently screened doors."""
     x0, y0, z0 = mins
@@ -561,8 +570,9 @@ def _add_dual_exit_spawn_room(
     spawns_name = f"{name_prefix}_spawns"
     filter_name = f"{name_prefix}_filter"
 
-    # Floor & ceiling
-    m.add_box((x0 - t, y0 - t, z0 - t), (x1 + t, y1 + t, z0), floor_material, label=f"{name_prefix}_floor")
+    # Floor (optional when room sits atop a continuous foundation slab) & ceiling
+    if include_floor:
+        m.add_box((x0 - t, y0 - t, z0 - t), (x1 + t, y1 + t, z0), floor_material, label=f"{name_prefix}_floor")
     m.add_box((x0 - t, y0 - t, z1), (x1 + t, y1 + t, z1 + t), ceiling_material, label=f"{name_prefix}_ceiling")
 
     # Group exits by face ("+x", "-x", "+y", "-y")
@@ -831,10 +841,9 @@ def _add_shared_turbine_spawn(
     ez1 = z0 + exit_h
 
     wall_mat = "METAL/WALL014D_HARBOR"
-    floor_mat = "CONCRETE/CONCRETEFLOOR007"
     ceil_mat = "METAL/IMETAL005"
 
-    m.add_box((x0 - t, y0 - t, z0 - t), (x1 + t, y1 + t, z0), floor_mat, label="mid_spawn_floor")
+    # Sits cleanly atop `mid_spawn_foundation` (Z=0..160) with zero floor Z-fighting!
     m.add_box((x0 - t, y0 - t, z1), (x1 + t, y1 + t, z1 + t), ceil_mat, label="mid_spawn_ceiling")
     m.add_box((x0 - t, y0 - t, z0), (x0, y1 + t, z1), wall_mat, label="mid_spawn_west")
     m.add_box((x0, y0 - t, z0), (x1, y0, z1), wall_mat, label="mid_spawn_south")
@@ -842,10 +851,6 @@ def _add_shared_turbine_spawn(
     m.add_box((x1, y0 - t, z0), (x1 + t, ey0, z1), wall_mat, label="mid_spawn_east_s")
     m.add_box((x1, ey1, z0), (x1 + t, y1 + t, z1), wall_mat, label="mid_spawn_east_n")
     m.add_box((x1, ey0, ez1), (x1 + t, ey1, z1), wall_mat, label="mid_spawn_east_top")
-    _add_gable_roof(
-        m, x0 - t, y0 - t, x1 + t, y1 + t, z1 + t, 64,
-        ridge_axis="y", wall_mat=wall_mat, roof_mat=ceil_mat, overhang=12, detail=detail, label="mid_spawn_gable",
-    )
     m.add_light((cx, cy, z1 - 24.0), color="255 240 215 320")
     m.add_prop("models/props_lights/light_fluorescent_farm.mdl", (cx, cy, z1 - 2.0), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_trainyard/awning001.mdl", (x1 + t + 4.0, cy, z0 + 188.0), angles=(0, 0, 0), solid=0)
@@ -1177,7 +1182,7 @@ def build() -> VMFMap:
             for a in range(0, 360, 45)
         ]
         detail.append(make_prism_brush(st_poly, st_z0, st_z1, side_mat=st_mat, top_mat="METAL/IBEAM001", label=st_lbl))
-    for band_r, band_z, b_lbl in ((138.0, 1172.0, "band1"), (114.0, 1316.0, "band2"), (94.0, 1420.0, "band3")):
+    for band_r, band_z, b_lbl in ((138.0, 1172.0, "band1"), (114.0, 1316.0, "band2"), (94.0, 1416.0, "band3")):
         b_poly = [
             (_stack_cx + band_r * math.cos(math.radians(a + 22.5)), _stack_cy + band_r * math.sin(math.radians(a + 22.5)))
             for a in range(0, 360, 45)
@@ -1187,48 +1192,9 @@ def build() -> VMFMap:
     # Stepped Boiler Headhouse Monitor beside the Central Furnace Stack (Z=1040..1152)
     _add_sawtooth_roof(detail, -48, -416, 416, -24, 1040, bays=3, tooth_height=80, axis="x", wall_mat="BRICK/WALL028", label="central_furnace_monitor")
 
-    # WATERTIGHT EAST-KILN MASONRY SEPARATOR atop RED Kiln Spawn (closes Z=416..688 VIS/Area leak between Zone 2 & Zone 4!)
-    m.add_box((1536, -2176, 480), (1664, -1408, 688), material="BRICK/WALL029", face_materials={"top": "METAL/METALROOF005A"}, label="z2_z4_red_kiln_vis_wall")
-    m.add_box((1536, -2048, 416), (1664, -1504, 480), material="BRICK/WALL028", label="z2_z4_red_kiln_gable_seal")
-
-    # VALVE-SPEC SKYBOX VIS CURTAINS (TOOLS/TOOLSSKYBOX sitting strictly atop opaque dividing spines & gatehouses:
-    # slashes PVS < 24% mean / < 44% p95 AND splits compiled areas cleanly below 65% max-area share with 0 dropped props!)
-    for sky_mins, sky_maxs, sky_lbl in (
-        ((-2944, -512, 1104), (-2048, 1600, 1536), "vis_sky_curtain_west"),
-        ((-1408, -480, 1056), (608, 96, 1536), "vis_sky_curtain_central"),
-        ((1552, -1408, 912), (1584, 768, 1536), "vis_sky_curtain_east_spine"),
-        ((1552, -2176, 688), (1584, -1408, 1536), "vis_sky_curtain_east_kiln_sep"),
-        ((1552, -2304, 240), (1584, -2176, 1536), "vis_sky_curtain_east_parapet_seal"),
-        # Split SE bastion curtain strictly clear of boulder3 (2112,-1984) & chimney004/005 (2304/2560,-1856)
-        ((1984, -1760, 1024), (2752, -1472, 1536), "vis_sky_curtain_se_bastion"),
-        ((1984, -2304, 1024), (2048, -1760, 1536), "vis_sky_curtain_se_west_edge"),
-        ((576, 752, 704), (2368, 800, 1536), "vis_sky_curtain_smelting_s"),
-        ((2368, 752, 576), (2816, 784, 1536), "vis_sky_curtain_annex_n_seal"),
-        ((-1920, 1104, 832), (1152, 1136, 1536), "vis_sky_curtain_turbine_n"),
-        # Zone 1 <-> Zone 2 watertight high-altitude VIS plane along X=-672..-576 (sealed full Y=-2304..1728!)
-        ((-672, -1536, 400), (-576, -800, 1536), "vis_sky_curtain_cp1_gate"),
-        ((-672, -800, 288), (-576, -512, 1536), "vis_sky_curtain_z1_north_flank"),
-        ((-672, -512, 608), (-576, 128, 1536), "vis_sky_curtain_z1_spine_link"),
-        ((-672, 128, 704), (-576, 1600, 1536), "vis_sky_curtain_z1_turbine_roof_link"),
-        ((-672, 1600, 672), (-576, 1728, 1536), "vis_sky_curtain_z1_north_rim_link"),
-        ((-672, 1728, 0), (-576, 1984, 1536), "vis_sky_curtain_z1_north_oob_seal"),
-        ((-672, -1856, 384), (-576, -1536, 1536), "vis_sky_curtain_z1_south_bridge"),
-        ((-672, -2304, 256), (-576, -1792, 1536), "vis_sky_curtain_z1_south_ridge_seal"),
-        ((-832, -2144, 352), (-128, -1856, 1536), "vis_sky_curtain_south_ridge"),
-        ((0, -2304, 416), (32, -1520, 1536), "vis_sky_curtain_blu_kiln_collar"),
-        ((32, -2304, 304), (448, -2192, 1536), "vis_sky_curtain_south_rim_mid"),
-        ((32, -2176, 488), (112, -1696, 1536), "vis_sky_curtain_blu_kiln_w"),
-        ((208, -1712, 512), (304, -1520, 1536), "vis_sky_curtain_kiln_bridge"),
-        ((16, -1344, 512), (560, -1296, 1536), "vis_sky_curtain_ramp1_divider"),
-        ((656, -1520, 480), (720, -896, 1536), "vis_sky_curtain_ramp1_crest"),
-        # VIS curtain atop NEW Zone 2 Overhead Kiln Yard Ore-Conveyor Bridge (X=640..1536, Y=-1536..-1408, Z=528..1536!)
-        ((640, -1520, 528), (1536, -1424, 1536), "vis_sky_curtain_kiln_conveyor"),
-        ((640, -896, 656), (1536, -864, 1536), "vis_sky_curtain_skybridge_s"),
-        ((640, -528, 672), (1024, -400, 1536), "vis_sky_curtain_pumphouse"),
-        ((1168, -512, 624), (1472, -464, 1536), "vis_sky_curtain_skybridge_truss"),
-        ((832, 48, 672), (1536, 112, 1536), "vis_sky_curtain_turbine_intake"),
-    ):
-        m.add_box(sky_mins, sky_maxs, material="TOOLS/TOOLSSKYBOX", label=sky_lbl)
+    # OPAQUE EAST-KILN MASONRY SEPARATOR atop RED Kiln Spawn (strictly between south/north collars & above gable -> 0 Z-fighting!)
+    # Natural VVIS blocking comes from solid opaque spines, ridges & roofed halls (ZERO interior low-Z TOOLSSKYBOX curtains!)
+    m.add_box((1536, -2048, 480), (1664, -1504, 672), material="BRICK/WALL029", face_materials={"top": "METAL/METALROOF005A"}, label="z2_z4_red_kiln_vis_wall")
 
     # ==================================================================
     # IN-PLAY DISPLACEMENT HEIGHT HELPERS (Defined early so props/pickups snap to exact terrain Z!)
@@ -1274,13 +1240,10 @@ def build() -> VMFMap:
         return 22.0 + 16.0 * math.sin((x + 288.0) * 0.012) * math.cos((y + 1392.0) * 0.016)
 
     def _disp_z2_kiln_apron_h(x: float, y: float) -> float:
-        # Feather smoothly to 0.0 near diagonal Kiln track (1024,-1792) & Kiln Mill footprint (448..720, -1920..-1568)
+        # Feather smoothly to 0.0 near wide Kiln U-turn arc (center 1100,-1584 R=244 -> south apex 1100,-1828) & Kiln Mill
         if x < 752.0 and y > -1960.0:
             return 0.0
-        d_tr = min(
-            _dist_seg_2d(x, y, 800.0, -1440.0, 1024.0, -1792.0),
-            _dist_seg_2d(x, y, 1024.0, -1792.0, 1344.0, -1632.0),
-        )
+        d_tr = abs(math.hypot(x - 1100.0, y + 1584.0) - 244.0)
         if d_tr < 120.0:
             return 0.0
         blend = min(1.0, (d_tr - 120.0) / 80.0)
@@ -1317,27 +1280,33 @@ def build() -> VMFMap:
     # ZONE 1: BLU IRON-ORE DISPATCH DECK (Z=64 -> 0) -> DIAGONAL ORE YARD -> WIDENED GATEHOUSE -> CP 1
     # ==================================================================
     # Elevated BLU Iron-Ore Dispatch Deck (Z=64) descending smoothly (1:6 + 1:12 foot easing) into Z=2 Ore-Crusher Yard!
-    m.add_box((-2944, -2176, 0), (-2176, -1408, 64), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z1_blu_dispatch_deck")
+    # Split cleanly around `z1_north_exit_ramp` (X=-2432..-2048, Y=-1552..-1408) and `z1_ore_shed_ramp` (Y=-1664..-1552)!
+    m.add_box((-2944, -2176, 0), (-2176, -1664, 64), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z1_blu_dispatch_deck")
+    m.add_box((-2944, -1664, 0), (-2432, -1408, 64), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z1_blu_dispatch_deck_n")
+    m.add_box((-2432, -1664, 0), (-2048, -1552, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_ore_shed_ramp_apron")
     m.add_box((-2176, -2176, 0), (-1856, -1664, 12), material="CONCRETE/CONCRETEFLOOR007", label="z1_dispatch_ramp_sub")
     m.add_ramp((-2176, -2176, 12), (-1856, -1664, 64), ascend_toward="-x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="z1_dispatch_ramp")
-    m.add_box((-1856, -2176, 0), (-1728, -1664, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_dispatch_ease_sub")
-    m.add_ramp((-1856, -2176, 2), (-1728, -1664, 12), ascend_toward="-x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="z1_dispatch_ease")
-    # Also gentle north flank descent from BLU North Exit Tunnel (Z=64 -> 2, 384 HU run = 1:6!)
-    m.add_box((-2432, -1664, 0), (-2048, -1408, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_north_exit_ramp_sub")
-    m.add_ramp((-2432, -1664, 2), (-2048, -1408, 64), ascend_toward="-x", material="CONCRETE/CONCRETEFLOOR007", label="z1_north_exit_ramp")
-    # Main Z=2 Ore Yard Apron (carved cleanly with ZERO overlap under the 4 Zone 1 sewn displacement sheets & Ramp 1 Easing!)
+    m.add_box((-1856, -2176, 0), (-1824, -1664, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_dispatch_ease_sub_w")
+    m.add_box((-1824, -2096, 0), (-1728, -1744, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_dispatch_ease_sub")
+    m.add_box((-1824, -1744, 0), (-1728, -1664, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_dispatch_ease_sub_n")
+    m.add_ramp((-1856, -2096, 2), (-1728, -1744, 12), ascend_toward="-x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="z1_dispatch_ease")
+    # Gentle north flank descent from BLU North Exit Tunnel (Z=64 -> 2, 384 HU run = 1:6, Y=-1552..-1408 clear of Ore Shed Ramp!)
+    m.add_box((-2432, -1552, 0), (-2048, -1408, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_north_exit_ramp_sub")
+    m.add_ramp((-2432, -1552, 2), (-2048, -1408, 64), ascend_toward="-x", material="CONCRETE/CONCRETEFLOOR007", label="z1_north_exit_ramp")
+    # Main Z=2 Ore Yard Apron (carved cleanly with ZERO overlap under Zone 1 disp sheets, South Slag Ridge, Bunker Ramp & NE Abutment!)
     m.add_box((-1792, -1664, 0), (-1728, -1408, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_sw_ease_n")
     m.add_box((-1728, -1536, 0), (-1408, -1408, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_sw_w")
     m.add_box((-1728, -2176, 0), (-896, -2144, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_south_lip")
-    m.add_box((-896, -2176, 0), (0, -1536, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_se_s")
+    m.add_box((-896, -1760, 0), (-448, -1536, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_se_s")
     m.add_box((-896, -1536, 0), (-576, -1248, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_se_w")
     m.add_box((-1408, -1536, 0), (-896, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_nw")
-    m.add_box((-896, -1248, 0), (-64, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_ne")
-    m.add_box((-64, -896, 0), (0, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_ne_strip")
+    m.add_box((-896, -1248, 0), (-256, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_ne")
+    m.add_box((-256, -1248, 0), (-64, -768, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_ne_s")
+    m.add_box((-64, -896, 0), (0, -768, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_yard_apron_ne_strip")
     m.add_box((-2048, -1664, 0), (-1792, -1408, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_nw_yard_apron")
     # Flat concrete border under west catwalk; X=-1888..-1408 & -2784..-2048 are carved open for huge Ore-Quarry disp sheets!
-    m.add_box((-2048, -1408, 0), (-1888, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_west_loading_bay_strip")
-    m.add_box((-2816, -1408, 0), (-2784, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_sw_ore_quarry_west_edge")
+    m.add_box((-2048, -1408, 0), (-1888, -544, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_west_loading_bay_strip")
+    m.add_box((-2816, -544, 0), (-2784, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_sw_ore_quarry_west_edge")
     m.add_box((-2784, -544, 0), (-1408, -512, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_sw_ore_quarry_north_edge")
     m.add_ramp((-2720, -1408, 2), (-2528, -1216, 64), ascend_toward="-y", material="CONCRETE/CONCRETEFLOOR007", label="z1_sw_courtyard_ramp")
     _add_light_spot(m, (-2432, -960, 260), pitch=-80, color="210 232 255 320")
@@ -1352,8 +1321,6 @@ def build() -> VMFMap:
     detail.append(Brush.box((-684, -1824, 224), (-672, -1568, 320), material="METAL/IBEAM001", face_materials={"west": "glass/glasswindow001a"}, label="z1_south_conv_win_w"))
     detail.append(Brush.box((-576, -1824, 224), (-564, -1568, 320), material="METAL/IBEAM001", face_materials={"east": "glass/glasswindow001a"}, label="z1_south_conv_win_e"))
     detail.append(Brush.box((-684, -1840, 168), (-564, -1552, 192), material="METAL/IBEAM001", label="z1_south_conv_girder"))
-    # Watertight Zone 1 <-> Zone 2 area-portal sealing south conveyor arch (Y=-1792..-1536, Z=2..176!)
-    _add_areaportal(m, (-628, -1792, 2), (-620, -1536, 176), "ap_z1_south_arch")
 
     # INITIAL BLU SPAWN — DUAL INDEPENDENTLY SCREENED EXITS (+X Main Yard & +Y North Ore Tunnel!)
     # 12 spawns on a 3x4 (>=72 HU) grid! Locked for 30s RED setup -> BOTH doors unlock & open!
@@ -1382,7 +1349,7 @@ def build() -> VMFMap:
         overhang=12, detail=detail, label="blu_spawn_gable",
     )
     # Screened North Ore-Tunnel Vestibule outside BLU Exit 2 (+Y at X=-2752, Y=-1632)
-    m.add_box((-2944, -1632, 64), (-2912, -1408, 304), material="METAL/WALL014D_HARBOR", label="blu_exit2_west")
+    m.add_box((-2944, -1632, 64), (-2912, -1408, 272), material="METAL/WALL014D_HARBOR", label="blu_exit2_west")
     m.add_box((-2944, -1632, 272), (-2432, -1408, 304), material="METAL/IMETAL005", label="blu_exit2_roof")
     m.add_box((-2560, -1632, 64), (-2432, -1600, 272), material="METAL/WALL014B_HARBOR", label="blu_exit2_screen")
     m.add_light((-2688, -1520, 244), color="215 235 255 320")
@@ -1410,18 +1377,17 @@ def build() -> VMFMap:
         label="z1_ore_prep_shed",
     )
     m.add_ramp(
-        (-2368, -1696, 2), (-2048, -1568, 160),
+        (-2368, -1664, 2), (-2048, -1552, 160),
         ascend_toward="+x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A",
         label="z1_ore_shed_ramp",
     )
-    _add_stair_stringers(detail, (-2368, -1696, 2), (-2048, -1568, 160), ascend_toward="+x", label="z1_shed_trim")
     # Stepped Boiler Cupola & Clerestory Monitor crowning Ore-Prep Shed west roof (breaks flat-box massing!)
     detail.append(Brush.box((-2032, -1712, 160), (-1840, -1488, 256), material="METAL/WALL014B_HARBOR", face_materials={"top": "METAL/IMETAL005"}, label="z1_ore_shed_cupola"))
     _add_sawtooth_roof(detail, -2032, -1712, -1840, -1488, 256, bays=2, tooth_height=48, axis="x", wall_mat="METAL/WALL014B_HARBOR", label="z1_ore_cupola_monitor")
-    # L-Shaped South-East Loading Dock Extension (widened >=368 HU cart lane past Y=-1920!)
-    m.add_box((-1600, -1744, 2), (-1408, -1680, 304), material="COALMINES/BLUE_WALL1_MIDDLE", label="z1_loading_dock_wing")
-    _add_beveled_buttress(detail, -1616, -1760, -1568, -1712, 2, 304, mat="CONCRETE/CONCRETEWALL013", label="z1_dock_pier_w")
-    _add_beveled_buttress(detail, -1424, -1760, -1376, -1712, 2, 304, mat="CONCRETE/CONCRETEWALL013", label="z1_dock_pier_e")
+    # L-Shaped South-East Loading Dock Extension (flush against south wall Y=-1728 of Ore-Prep Shed -> 0 Z-fighting!)
+    m.add_box((-1600, -1744, 2), (-1408, -1728, 304), material="COALMINES/BLUE_WALL1_MIDDLE", label="z1_loading_dock_wing")
+    _add_beveled_buttress(detail, -1616, -1760, -1568, -1728, 2, 304, mat="CONCRETE/CONCRETEWALL013", label="z1_dock_pier_w")
+    _add_beveled_buttress(detail, -1424, -1760, -1376, -1728, 2, 304, mat="CONCRETE/CONCRETEWALL013", label="z1_dock_pier_e")
     # Slimmed oblique loading bay wall along south rim (Y=-2176..-2112 -> 368 HU clear cart corridor!)
     m.vmf.add_world_brush(
         make_prism_brush(
@@ -1455,23 +1421,21 @@ def build() -> VMFMap:
         detail=detail,
         label="z1_bend_house",
     )
-    detail.append(Brush.box((-1384, -1440, 208), (-1304, -1216, 272), material="METAL/WALL014B_HARBOR", face_materials={"west": "glass/glasswindow001a", "east": "glass/glasswindow001a", "top": "METAL/IMETAL005"}, label="z1_bend_clerestory"))
+    detail.append(Brush.box((-1384, -1440, 224), (-1304, -1216, 272), material="METAL/WALL014B_HARBOR", face_materials={"west": "glass/glasswindow001a", "east": "glass/glasswindow001a", "top": "METAL/IMETAL005"}, label="z1_bend_clerestory"))
 
-    # North Ore-Sorting Flank Gallery (true 90-deg perpendicular flank bypassing CP 1 Gatehouse + watertight areaportal!)
+    # North Ore-Sorting Flank Gallery (true 90-deg perpendicular flank bypassing CP 1 Gatehouse)
     m.add_box((-1024, -800, 2), (-384, -768, 288), material="METAL/WALL014B_HARBOR", label="z1_north_flank_divider")
     m.add_box((-1280, -768, 256), (-256, -512, 288), material="METAL/IBEAM001", face_materials={"top": "METAL/IMETAL005"}, label="z1_north_flank_roof")
     _add_sawtooth_roof(detail, -1280, -768, -256, -512, 288, bays=4, tooth_height=56, axis="x", wall_mat="METAL/WALL014B_HARBOR", label="z1_flank_sawtooth")
-    _add_areaportal(m, (-628, -768, 2), (-620, -512, 256), "ap_z1_north_flank")
     _add_light_spot(m, (-960, -640, 244), pitch=-80, color="215 235 255 300")
     _add_light_spot(m, (-576, -640, 244), pitch=-80, color="255 215 160 300")
 
-    # CP 1 Heavy Steel Gatehouse Choke (X=-704..-576, Y=-1536..-800, raised 352x320 portal -> 100% clear CP 1 sign + watertight areaportal!)
+    # CP 1 Heavy Steel Gatehouse Choke (X=-704..-576, Y=-1536..-800, raised 352x320 portal -> 100% clear CP 1 sign!)
     m.add_wall_with_opening(
         (-704, -1536, 2), (-576, -800, 400),
         axis="y", opening_center=-1088, opening_width=352, opening_height=320,
         material="CONCRETE/CONCRETEWALL013B", label="cp1_gatehouse_wall",
     )
-    _add_areaportal(m, (-644, -1264, 2), (-636, -912, 322), "ap_cp1_gatehouse")
     detail.append(Brush.box((-720, -1272, 320), (-560, -904, 348), material="METAL/IBEAM001", label="cp1_gatehouse_lintel"))
     _add_gable_roof(
         m, -704, -1536, -576, -800, 400, 64,
@@ -1480,19 +1444,19 @@ def build() -> VMFMap:
     )
     # Clerestory roof monitor ridge crowning CP 1 Gatehouse
     detail.append(Brush.box((-672, -1424, 448), (-608, -912, 504), material="METAL/WALL011D", face_materials={"west": "glass/glasswindow001a", "east": "glass/glasswindow001a", "top": "METAL/IMETAL005"}, label="cp1_gatehouse_clerestory"))
-    _add_beveled_buttress(detail, -724, -1304, -684, -1264, 2, 400, label="cp1_buttress_sw")
-    _add_beveled_buttress(detail, -724, -912, -684, -872, 2, 400, label="cp1_buttress_nw")
-    # CP 1 Prominent Sign cleanly below raised Z=320 Gatehouse lintel (bbox Z=[173.2, 308.9] -> >=90% indiv-ray & 100% 5-pt!)
-    m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-572, -1088, 236), angles=(0, 180, 0), solid=0, skin=0)
+    _add_beveled_buttress(detail, -736, -1304, -704, -1264, 2, 400, label="cp1_buttress_sw")
+    _add_beveled_buttress(detail, -736, -912, -704, -872, 2, 400, label="cp1_buttress_nw")
+    # CP 1 Prominent Sign mounted flush on west face of Gatehouse header (4 HU from solid wall -> 0 float!)
+    m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-708, -1088, 360), angles=(0, 180, 0), solid=0, skin=0)
     _add_cp_number_plaque(detail, -708, -960, 272, facing="-x", num_mat="signs/number_01", label="cp1_plaque")
     _add_light_spot(m, (-736, -1088, 248), pitch=-65, yaw=0, color="225 235 250 320")
     # CP 1 Landmark Ore Hopper & South Blast Baffle
     detail.append(Brush.box((-320, -864, 2), (-192, -768, 256), material="METAL/IBEAM001", label="cp1_hopper_pier"))
     m.add_prop("models/props_harbor/hopper_harbor.mdl", (-256, -768, 598), angles=(0, 90, 0), solid=0)
 
-    # South Ore-Bunker Flank Ramp (Z=2 -> 160, 448x158 = 19.4 deg, well under 1:2!)
-    m.add_box((-448, -1792, 0), (0, -1536, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_south_bunker_ramp_sub")
-    m.add_ramp((-448, -1792, 2), (0, -1536, 160), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR007", label="z1_south_bunker_ramp")
+    # South Ore-Bunker Flank Ramp (Z=2 -> 160, 448x158 = 19.4 deg, starts at Y=-1760 clear of Slag Ridge cliff!)
+    m.add_box((-448, -1760, 0), (0, -1536, 2), material="CONCRETE/CONCRETEFLOOR007", label="z1_south_bunker_ramp_sub")
+    m.add_ramp((-448, -1760, 2), (0, -1536, 160), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR007", label="z1_south_bunker_ramp")
     detail.append(Brush.box((-448, -1536, 0), (0, -1504, 176), material="CONCRETE/CONCRETEWALL009", label="z1_south_ramp_curb"))
 
     # ==================================================================
@@ -1513,13 +1477,14 @@ def build() -> VMFMap:
         axis="y", opening_center=-1088, opening_width=352, opening_height=256,
         material="BRICK/BRICKWALL002B", label="ramp1_crest_portal",
     )
-    detail.append(Brush.box((624, -1272, 416), (752, -904, 444), material="METAL/IBEAM001", label="ramp1_crest_lintel"))
+    detail.append(Brush.box((624, -1272, 412), (752, -904, 440), material="METAL/IBEAM001", label="ramp1_crest_lintel"))
 
     # Ramp-1 South Retaining Pier (raised to Z=512 for Zone 1 <-> Zone 2 VIS separation!) + L-Shaped Z=2 Lower Ore-Chute Culvert
     m.add_box((0, -1504, 0), (1120, -1312, 2), material="CONCRETE/CONCRETEFLOOR007", label="z2_ore_chute_floor_ew")
     m.add_box((896, -1312, 0), (1120, -896, 2), material="CONCRETE/CONCRETEFLOOR007", label="z2_ore_chute_floor_ns")
     m.add_box((0, -1536, 144), (576, -1312, 512), material="CONCRETE/CONCRETEWALL011A", face_materials={"top": "METAL/METALROOF005A"}, label="z2_ramp1_divider_pier")
-    m.add_box((0, -1536, 0), (640, -1504, 160), material="CONCRETE/CONCRETEWALL011A", label="z2_ore_chute_south_wall")
+    m.add_box((0, -1536, 0), (640, -1504, 144), material="CONCRETE/CONCRETEWALL011A", label="z2_ore_chute_south_wall")
+    m.add_box((576, -1536, 144), (640, -1504, 160), material="CONCRETE/CONCRETEWALL011A", label="z2_ore_chute_south_wall_cap")
     m.add_box((576, -1504, 144), (1120, -1280, 160), material="METAL/IBEAM001", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_ore_chute_roof_ew")
     m.add_box((896, -1280, 144), (1120, -896, 160), material="METAL/IBEAM001", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_ore_chute_roof_ns")
     _add_light_spot(m, (192, -1392, 134), pitch=-85, color="195 225 255 420")
@@ -1529,8 +1494,10 @@ def build() -> VMFMap:
     m.add_pickup("ammo_medium", (1008, -1392, 10))
     _add_recessed_furnace_mouth(m, detail, 288, -1536, 160, facing="-y", width=160, height=144, label="z2_kiln_furnace_s")
 
-    # South Kiln Terrace & Main Kiln Yard Plateau (Z=160, carved cleanly around L-shaped Culvert AND Kiln Gravel Disp Sheet #5!)
-    m.add_box((0, -2176, 0), (416, -1536, 160), material="CONCRETE/CONCRETEWALL009", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_south_kiln_terrace_w")
+    # South Kiln Terrace & Main Kiln Yard Plateau (Z=160, carved cleanly around BLU Kiln Spawn floor, Culvert & Kiln Disp Sheet!)
+    m.add_box((0, -2176, 0), (32, -1696, 160), material="CONCRETE/CONCRETEWALL009", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_south_kiln_terrace_w_strip")
+    m.add_box((32, -2176, 0), (416, -1696, 128), material="CONCRETE/CONCRETEWALL009", label="z2_south_kiln_terrace_sub")
+    m.add_box((0, -1696, 0), (416, -1536, 160), material="CONCRETE/CONCRETEWALL009", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_south_kiln_terrace_w")
     m.add_box((416, -1920, 0), (640, -1536, 160), material="CONCRETE/CONCRETEWALL009", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_south_kiln_terrace_e")
     m.add_box((640, -1920, 0), (1536, -1504, 160), material="CONCRETE/CONCRETEWALL009", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_kiln_yard_plateau_s")
     # Sealed sub-foundation under Kiln Gravel Displacement Sheet #5 (416..1536, -2144..-1920, Z=144..160 -> 0% buried!)
@@ -1571,7 +1538,8 @@ def build() -> VMFMap:
     m.add_prop("models/props_trainyard/awning001.mdl", (420, -1936, 336), angles=(0, 0, 0), solid=0)
 
     # RED Forward Spawn 1 (Active at start for CP 1; disables on CP 1 cap!) — 3x4 >=72 HU spawn grid!
-    m.add_box((1536, -2048, 0), (1920, -1504, 160), material="BRICK/WALL028", label="red_kiln_foundation")
+    # Foundation stops at Z=128 flush under `red_spawn_kiln_floor` (Z=128..160 -> 0 Z-fighting!)
+    m.add_box((1536, -2048, 0), (1920, -1504, 128), material="BRICK/WALL028", label="red_kiln_foundation")
     red_kiln_room = m.add_spawn_room(
         "red",
         mins=(1568, -2016, 160),
@@ -1624,7 +1592,7 @@ def build() -> VMFMap:
         axis="x", opening_center=1344, opening_width=352, opening_height=304,
         material="BRICK/BRICKWALL002B", label="skybridge_south_gate",
     )
-    detail.append(Brush.box((1160, -976, 464), (1528, -848, 492), material="METAL/IBEAM001", label="skybridge_gate_lintel"))
+    detail.append(Brush.box((1160, -976, 460), (1528, -848, 488), material="METAL/IBEAM001", label="skybridge_gate_lintel"))
     _add_gable_roof(
         m, 832, -960, 1536, -864, 560, 72,
         ridge_axis="x", wall_mat="BRICK/BRICKWALL002B", roof_mat="METAL/METALROOF005A",
@@ -1662,25 +1630,22 @@ def build() -> VMFMap:
         ascend_toward="-y", material="METAL/IBEAM001", slope_material="METAL/METALFLOOR001A",
         label="skybridge_ease_n",
     )
-    detail.append(Brush.box((1152, -512, 272), (1172, -448, 304), material="METAL/IBEAM001", face_materials={"top": "METAL/METALTRIM02"}, label="skybridge_curb_w"))
-    detail.append(Brush.box((1516, -512, 272), (1536, -448, 304), material="METAL/IBEAM001", face_materials={"top": "METAL/METALTRIM02"}, label="skybridge_curb_e"))
-    detail.append(Brush.wedge((1152, -896, 176), (1172, -512, 304), ascend_toward="+y", material="METAL/IBEAM001", slope_material="METAL/METALTRIM02", label="skybridge_ramp_curb_w"))
-    detail.append(Brush.wedge((1516, -896, 176), (1536, -512, 304), ascend_toward="+y", material="METAL/IBEAM001", slope_material="METAL/METALTRIM02", label="skybridge_ramp_curb_e"))
+    detail.append(Brush.wedge((1136, -896, 176), (1152, -544, 304), ascend_toward="+y", material="METAL/IBEAM001", slope_material="METAL/METALTRIM02", label="skybridge_ramp_curb_w"))
 
-    # Overhead Slag-Pouring Truss Gantry mid-bridge (widened flush to X=1104..1536 clear of 384-HU bridge!)
-    detail.append(Brush.box((1104, -544, 0), (1152, -448, 608), material="METAL/IBEAM001", label="skybridge_gantry_leg_w"))
-    detail.append(Brush.box((1504, -544, 272), (1536, -448, 608), material="METAL/IBEAM001", label="skybridge_gantry_leg_e"))
+    # Overhead Slag-Pouring Truss Gantry mid-bridge (legs end cleanly at Z=528 under truss!)
+    detail.append(Brush.box((1104, -544, 0), (1152, -448, 528), material="METAL/IBEAM001", label="skybridge_gantry_leg_w"))
+    detail.append(Brush.box((1504, -544, 272), (1536, -448, 528), material="METAL/IBEAM001", label="skybridge_gantry_leg_e"))
     _add_steel_truss_span(detail, 1104, -544, 1536, -448, 528, 608, axis="x", panels=4, label="skybridge_truss")
     # Foundry cauldron grounded cleanly on steel pouring cradle inside scenic molten gorge (Z=190 -> base Z=79.2 flush on Z=80!)
     m.add_prop("models/props_harbor/foundry_cauldron_harbor.mdl", (1280, -2432, 190), angles=(0, 0, 0), solid=0)
     m.add_light((832, -608, 272), color="232 234 238 260")
     _add_light_spot(m, (1344, -480, 512), pitch=-85, color="240 232 218 280")
 
-    # Solid masonry backing behind `vcliff_z2_ravine_east` (X=1504..1536, Y=-896..-192 -> 0 Pit Gate sliver behind cliff!)
-    m.add_box((1504, -896, 0), (1536, -192, 176), material="CONCRETE/CONCRETEWALL013", label="z2_ravine_east_cliff_backing")
-    # REAL EXPANDED Z=0 STEAM-DUCT & SLAG-DRAINAGE UNDER-BRIDGE BASIN (carved for sewn disp sheet #6 at X=832..1504, Y=-896..-192!)
-    m.add_box((576, -896, 0), (832, 128, 2), material="CONCRETE/CONCRETEFLOOR007", label="z2_ravine_floor_west")
-    m.add_box((832, -192, 0), (1536, 128, 2), material="CONCRETE/CONCRETEFLOOR007", label="z2_ravine_floor_north")
+    # Solid masonry backing behind `vcliff_z2_ravine_east` (Z=0..160 flush below `skybridge_asc_soffit`!)
+    m.add_box((1504, -896, 0), (1536, -192, 160), material="CONCRETE/CONCRETEWALL013", label="z2_ravine_east_cliff_backing")
+    # REAL EXPANDED Z=0 STEAM-DUCT & SLAG-DRAINAGE UNDER-BRIDGE BASIN (carved cleanly between ramps & bridgehead!)
+    m.add_box((640, -544, 0), (832, -224, 2), material="CONCRETE/CONCRETEFLOOR007", label="z2_ravine_floor_west")
+    m.add_box((832, -192, 0), (1536, 32, 2), material="CONCRETE/CONCRETEFLOOR007", label="z2_ravine_floor_north")
     _add_light_spot(m, (1056, -640, 148), pitch=-80, color="195 225 255 260")
     _add_light_spot(m, (1344, -640, 148), pitch=-80, color="195 225 255 260")
     _add_light_spot(m, (1088, -320, 148), pitch=-80, color="195 225 255 260")
@@ -1695,9 +1660,7 @@ def build() -> VMFMap:
     # Steam-Duct Underpass Flank (Z=0) with TWO-WAY <=1:2 Exit Ramps (352 HU run / 160 HU rise = 24.4 deg!)
     m.add_ramp((640, -896, 0), (832, -544, 160), ascend_toward="-y", material="CONCRETE/CONCRETEFLOOR007", label="underpass_south_ramp")
     m.add_ramp((640, -224, 0), (832, 128, 160), ascend_toward="+y", material="CONCRETE/CONCRETEFLOOR007", label="underpass_north_ramp")
-    m.add_box((640, 96, 288), (832, 160, 448), material="METAL/WALL011D", label="z2_underpass_north_header")
-    _add_stair_stringers(detail, (640, -896, 0), (832, -544, 160), ascend_toward="-y", label="underpass_s_trim")
-    _add_stair_stringers(detail, (640, -224, 0), (832, 128, 160), ascend_toward="+y", label="underpass_n_trim")
+    _add_stair_stringers(detail, (640, -896, 0), (832, -544, 160), ascend_toward="-y", sides=("e",), label="underpass_s_trim")
     _add_light_spot(m, (768, -320, 144), pitch=-75, color="195 225 255 280")
     _add_light_spot(m, (1344, -384, 164), pitch=-75, color="205 228 252 280")
 
@@ -1728,47 +1691,93 @@ def build() -> VMFMap:
     # 3 smooth <=1:2.25 access ramps, West Cathedral Wing, Z=288 Upper Gallery & Z=408 Overhead Skywalk!
     # ==================================================================
     # East Turbine Upper Floor (Z=208: X=960..1536) with smooth-eased 1:5.33 + 1:10.7 descent into Z=160 Cathedral!
-    m.add_box((960, 128, 0), (1536, 768, 208), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_east_upper_floor")
-    m.add_box((768, 128, 0), (960, 768, 172), material="CONCRETE/CONCRETEWALL013", label="turbine_step_base_upper")
-    m.add_ramp((768, 128, 172), (960, 768, 208), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="turbine_east_grade_ramp")
-    m.add_box((640, 128, 0), (768, 768, 160), material="CONCRETE/CONCRETEWALL013", label="turbine_step_base_ease")
-    m.add_ramp((640, 128, 160), (768, 768, 172), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="turbine_east_grade_ease")
-    m.add_box((576, 128, 0), (640, 768, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_split_threshold")
+    # Trimmed cleanly at Y=736 (north retaining wall) and Y=592 (NE ramp pedestal) for ZERO floor/wall overlap!
+    m.add_box((960, 128, 0), (1536, 736, 208), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_east_upper_floor")
+    m.add_box((768, 128, 0), (960, 592, 172), material="CONCRETE/CONCRETEWALL013", label="turbine_step_base_upper")
+    m.add_ramp((768, 128, 172), (960, 592, 208), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="turbine_east_grade_ramp")
+    m.add_box((640, 128, 0), (768, 592, 160), material="CONCRETE/CONCRETEWALL013", label="turbine_step_base_ease")
+    m.add_ramp((640, 128, 160), (768, 592, 172), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="turbine_east_grade_ease")
+    m.add_box((576, 128, 0), (640, 592, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_split_threshold")
+    m.add_box((576, 592, 0), (608, 736, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_split_threshold_n")
 
-    # Surrounding Z=160 Cathedral Floors carved cleanly around the Z=32 Lower Molten Maintenance Underpass!
-    m.add_box((-960, 128, 0), (0, 640, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_sw_apron")
-    m.add_box((-960, 640, 0), (-768, 784, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_midspawn_apron")
+    # Surrounding Z=160 Cathedral Floors carved cleanly around the Z=32 Lower Molten Maintenance Underpass & Mid Spawn!
+    m.add_box((-960, 128, 0), (0, 576, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_sw_apron")
+    m.add_box((-960, 576, 0), (-768, 784, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_midspawn_apron")
     m.add_box((-960, 784, 0), (-896, 1200, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_nw_outer")
     m.add_box((-960, 1200, 0), (576, 1600, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_cp3_north")
     m.add_box((-768, 1024, 0), (576, 1200, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_cp3_mid")
     m.add_box((192, 640, 0), (576, 1024, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_floor_ne_bay")
     m.add_box((-1408, 128, 0), (-960, 384, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_sw_subbay_floor")
-    m.add_box((-1920, 768, 0), (-960, 1600, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_nw_wing_floor")
+    m.add_box((-1920, 768, 0), (-1408, 1600, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_nw_wing_floor")
+    m.add_box((-1408, 960, 0), (-960, 1600, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="turbine_nw_wing_floor_e")
 
     # LOWER MOLTEN MAINTENANCE UNDERPASS LAYER (Z=32 floor -> 128 HU below Z=160 rail viaduct, lifts below-track to ~9-10%!)
     m.add_box((0, 128, 0), (576, 640, 32), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="molten_basin_east")
+    m.add_box((-768, 576, 0), (0, 640, 32), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="molten_basin_sw_ext")
     m.add_box((-768, 640, 0), (192, 1024, 32), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="molten_basin_mid")
     m.add_box((-896, 784, 0), (-768, 1200, 32), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="molten_basin_nw_stub")
     # 3 Wide Smooth <=1:2.25 (24.0 deg) Maintenance Access Ramps connecting both ends of the underpass cleanly!
     m.add_ramp((0, 128, 32), (288, 256, 160), ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="molten_ramp_a_se")
-    _add_stair_stringers(detail, (0, 128, 32), (288, 256, 160), ascend_toward="-x", label="molten_ramp_a_trim")
-    m.add_ramp((-768, 640, 32), (-480, 768, 160), ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="molten_ramp_b_w")
-    _add_stair_stringers(detail, (-768, 640, 32), (-480, 768, 160), ascend_toward="-x", label="molten_ramp_b_trim")
+    _add_stair_stringers(detail, (0, 128, 32), (288, 256, 160), ascend_toward="-x", sides=("n",), label="molten_ramp_a_trim")
+    m.add_ramp((-768, 576, 32), (-480, 704, 160), ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="molten_ramp_b_w")
+    _add_stair_stringers(detail, (-768, 576, 32), (-480, 704, 160), ascend_toward="-x", sides=("n",), label="molten_ramp_b_trim")
     m.add_ramp((-896, 912, 32), (-768, 1200, 160), ascend_toward="+y", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="molten_ramp_c_nw")
-    _add_stair_stringers(detail, (-896, 912, 32), (-768, 1200, 160), ascend_toward="+y", label="molten_ramp_c_trim")
 
-    # DIAGONAL STEEL & CONCRETE RAIL VIADUCT DECK (Z=144..160 -> 112 HU clear headroom over Z=32 maintenance hall!)
-    m.add_box((448, 224, 144), (576, 544, 160), material="METAL/IBEAM001", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="molten_viaduct_east_deck")
-    m.vmf.add_world_brush(
-        make_prism_brush(
-            [(399, 302), (561, 550), (-207, 1052), (-369, 804)],
-            144, 160, side_mat="METAL/IBEAM001", top_mat="CONCRETE/CONCRETEFLOOR007", bottom_mat="METAL/IBEAM001B",
-            label="molten_viaduct_diag_deck",
+    # SMOOTHED NON-OVERLAPPING MITERED RAIL VIADUCT DECK (Z=144..160 -> carries the wide R=256 Zone 3 sweep with 0 Z-fighting!)
+    _z3_viaduct_cl = [
+        (576.0, 384.0),
+        (544.0, 384.0),
+        (416.0, 432.0),
+        (256.0, 520.0),
+        (80.0, 624.0),
+        (-96.0, 688.0),
+        (-240.0, 720.0),
+    ] + [
+        (
+            round(-384.0 + 256.0 * math.cos(math.radians(270.0 - 100.8 * (k / 5.0))), 1),
+            round(976.0 + 256.0 * math.sin(math.radians(270.0 - 100.8 * (k / 5.0))), 1),
         )
-    )
-    m.add_box((-592, 864, 144), (-160, 1056, 160), material="METAL/IBEAM001", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="molten_viaduct_nw_deck")
+        for k in range(6)
+    ]
+    _v_hw = 70.0
+    _v_left: list[tuple[float, float]] = []
+    _v_right: list[tuple[float, float]] = []
+    for _vi, _vp in enumerate(_z3_viaduct_cl):
+        if _vi == 0:
+            _dx, _dy = _z3_viaduct_cl[1][0] - _vp[0], _z3_viaduct_cl[1][1] - _vp[1]
+            _vl = math.hypot(_dx, _dy)
+            _nx, _ny = -_dy / _vl, _dx / _vl
+            _lx, _ly = _vp[0] + _nx * _v_hw, _vp[1] + _ny * _v_hw
+            _rx, _ry = _vp[0] - _nx * _v_hw, _vp[1] - _ny * _v_hw
+        elif _vi == len(_z3_viaduct_cl) - 1:
+            # End cleanly flush against `turbine_floor_cp3_mid` at Y=1024.0 (0 overlap, 0 gap!)
+            _lx, _ly = -706.0, 1024.0
+            _rx, _ry = -566.0, 1024.0
+        else:
+            _dx1, _dy1 = _vp[0] - _z3_viaduct_cl[_vi - 1][0], _vp[1] - _z3_viaduct_cl[_vi - 1][1]
+            _dx2, _dy2 = _z3_viaduct_cl[_vi + 1][0] - _vp[0], _z3_viaduct_cl[_vi + 1][1] - _vp[1]
+            _l1, _l2 = math.hypot(_dx1, _dy1), math.hypot(_dx2, _dy2)
+            _n1x, _n1y = -_dy1 / _l1, _dx1 / _l1
+            _n2x, _n2y = -_dy2 / _l2, _dx2 / _l2
+            _mx, _my = _n1x + _n2x, _n1y + _n2y
+            _ml = math.hypot(_mx, _my)
+            _mx, _my = _mx / _ml, _my / _ml
+            _sc = _v_hw / max(0.5, _mx * _n1x + _my * _n1y)
+            _lx, _ly = _vp[0] + _mx * _sc, _vp[1] + _my * _sc
+            _rx, _ry = _vp[0] - _mx * _sc, _vp[1] - _my * _sc
+        _v_left.append((round(_lx, 1), round(_ly, 1)))
+        _v_right.append((round(_rx, 1), round(_ry, 1)))
+    for _vi in range(len(_z3_viaduct_cl) - 1):
+        _vpoly = [_v_left[_vi], _v_left[_vi + 1], _v_right[_vi + 1], _v_right[_vi]]
+        m.vmf.add_world_brush(
+            make_prism_brush(
+                _vpoly, 144, 160,
+                side_mat="METAL/IBEAM001", top_mat="CONCRETE/CONCRETEFLOOR007", bottom_mat="METAL/IBEAM001B",
+                label=f"molten_viaduct_seg_{_vi}",
+            )
+        )
     # Structural beveled viaduct piers + recessed molten-slag inspection grates & warm atmospheric underpass lighting
-    for px0, py0, plbl in ((368, 368, "p1"), (96, 544, "p2"), (-128, 704, "p3"), (-416, 896, "p4")):
+    for px0, py0, plbl in ((396, 412, "p1"), (124, 564, "p2"), (-260, 700, "p3"), (-616, 856, "p4")):
         _add_beveled_buttress(detail, px0, py0, px0 + 40, py0 + 40, 32, 144, chamfer=10.0, mat="BRICK/WALL028", top_mat="METAL/IBEAM001", label=f"viaduct_pier_{plbl}")
     for gx0, gy0, gx1, gy1, glbl in ((144, 336, 208, 560, "e"), (-320, 720, -256, 944, "w")):
         detail.append(Brush.box((gx0, gy0, 30), (gx1, gy1, 34), material="METAL/IBEAM001", face_materials={"top": "METAL/METALGRATE011A"}, label=f"underpass_slag_grate_{glbl}"))
@@ -1780,7 +1789,7 @@ def build() -> VMFMap:
     # SW Turbine Sub-Bay Upper Overlook Deck (Z=288) + 1:2.2 access ramp overlooking SW Blast-Furnace Island!
     m.add_box((-1408, 128, 272), (-1024, 384, 288), material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"}, label="turbine_sw_subbay_deck")
     m.add_ramp((-1024, 128, 160), (-736, 256, 288), ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="turbine_sw_subbay_ramp")
-    _add_stair_stringers(detail, (-1024, 128, 160), (-736, 256, 288), ascend_toward="-x", label="turbine_swsb_trim")
+    _add_stair_stringers(detail, (-1024, 128, 160), (-736, 256, 288), ascend_toward="-x", sides=("n",), label="turbine_swsb_trim")
 
     # MONUMENTAL CP 3 WRAP-AROUND UPPER COMBAT GALLERY (Z=288) + ENTERABLE WEST TURBINE CONTROL ROOM!
     # Enterable ground-floor West Turbine Control Room beneath West Gallery (X=-1920..-1600, Y=1152..1568, Z=160..272)
@@ -1803,12 +1812,12 @@ def build() -> VMFMap:
     m.add_box((-1600, 1376, 272), (-896, 1600, 288), material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"}, label="turbine_nw_upper_gallery")
     # Two smooth 1:2.25 access ramps into the Wrap-Around CP 3 Upper Gallery!
     m.add_ramp((-1920, 768, 160), (-1728, 1056, 288), ascend_toward="+y", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="turbine_west_gallery_ramp")
-    _add_stair_stringers(detail, (-1920, 768, 160), (-1728, 1056, 288), ascend_toward="+y", label="turbine_wg_trim")
+    _add_stair_stringers(detail, (-1920, 768, 160), (-1728, 1056, 288), ascend_toward="+y", sides=("e",), label="turbine_wg_trim")
     m.add_ramp((-896, 1440, 160), (-608, 1600, 288), ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="turbine_nw_gallery_east_ramp")
-    _add_stair_stringers(detail, (-896, 1440, 160), (-608, 1600, 288), ascend_toward="-x", label="turbine_nwg_trim")
-    # Seal wall above mid_spawn north & west faces so West Turbine Cathedral stays 100% watertight for func_areaportals!
-    m.add_box((-1408, 928, 384), (-960, 960, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_mid_spawn_north_seal")
-    m.add_box((-1440, 384, 384), (-1408, 960, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_mid_spawn_west_seal")
+    _add_stair_stringers(detail, (-896, 1440, 160), (-608, 1600, 288), ascend_toward="-x", sides=("s",), label="turbine_nwg_trim")
+    # Seal wall above mid_spawn north & west faces (starts at Z=416 above `mid_spawn_ceiling` & Y=768 north of `mesa_west_tower_base_s_high`!)
+    m.add_box((-1408, 928, 416), (-1024, 960, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_mid_spawn_north_seal")
+    m.add_box((-1440, 768, 384), (-1408, 960, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_mid_spawn_west_seal")
 
     # SHARED FLIPPING MID SPAWN (RED for CP 2-3; flips to BLU after CP 3 via single visualizer!)
     m.add_box((-1408, 384, 0), (-960, 960, 160), material="CONCRETE/CONCRETEWALL013", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="mid_spawn_foundation")
@@ -1820,37 +1829,34 @@ def build() -> VMFMap:
         detail=detail,
     )
 
-    # Retaining brick wall separating East Turbine Bay from Upper Smelting Corridor (Y=736..768)
-    m.add_box((576, 736, 160), (1536, 768, 672), material="BRICK/BRICKWALL002B", label="turbine_north_retaining_wall")
+    # Retaining brick wall separating East Turbine Bay from Upper Smelting Corridor (Y=736..768, Z=0..672)
+    m.add_box((576, 736, 0), (1536, 768, 672), material="BRICK/BRICKWALL002B", label="turbine_north_retaining_wall")
     _add_recessed_furnace_mouth(m, detail, 1152, 736, 208, facing="-y", width=160, height=144, label="turbine_furnace_n")
 
-    # WATERTIGHT TURBINE EAST INTAKE ARCH (widened 352x256 cart portal + 192x144 underpass tunnel portal!)
+    # TURBINE EAST INTAKE ARCH (widened 352x256 cart portal + 192x160 underpass tunnel portal; NO outdoor areaportals!)
     m.add_wall_with_opening(
         (832, 32, 208), (1536, 128, 672),
         axis="x", opening_center=1344, opening_width=352, opening_height=256,
         material="BRICK/BRICKWALL002B", label="turbine_east_intake_arch",
     )
-    detail.append(Brush.box((1160, 16, 464), (1528, 144, 492), material="METAL/IBEAM001", label="turbine_intake_lintel"))
-    m.add_box((576, 96, 0), (640, 128, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_underpass_portal_w")
-    m.add_box((640, 96, 304), (832, 128, 672), material="BRICK/BRICKWALL002B", label="turbine_underpass_portal_hdr")
-    detail.append(Brush.box((632, 88, 296), (840, 136, 316), material="METAL/IBEAM001", label="turbine_underpass_lintel"))
-    _add_areaportal(m, (1168, 76, 208), (1520, 84, 464), "ap_turbine_intake_cart")
-    _add_areaportal(m, (640, 108, 128), (832, 116, 304), "ap_turbine_intake_underpass")
+    detail.append(Brush.box((1160, 16, 460), (1528, 144, 488), material="METAL/IBEAM001", label="turbine_intake_lintel"))
+    m.add_box((640, 96, 288), (832, 128, 672), material="BRICK/BRICKWALL002B", label="turbine_underpass_portal_hdr")
+    detail.append(Brush.box((632, 88, 284), (840, 136, 304), material="METAL/IBEAM001", label="turbine_underpass_lintel"))
 
-    # WATERTIGHT SOLID WORLD MACHINERY CORE PARTITION WALL (widened 352-HU cart portal Y=208..560 -> 0 narrow lane!)
+    # SOLID WORLD MACHINERY CORE PARTITION WALL (widened 352-HU cart portal Y=208..560 -> 0 narrow lane!)
     m.add_box((576, 128, 160), (608, 208, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_split_wall_s")
     m.add_box((576, 208, 392), (608, 560, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_split_cart_hdr")
-    detail.append(Brush.box((568, 204, 384), (616, 564, 408), material="METAL/IBEAM001", label="turbine_split_lintel"))
+    detail.append(Brush.box((576, 204, 384), (616, 564, 408), material="METAL/IBEAM001", label="turbine_split_lintel"))
     m.add_box((576, 560, 160), (608, 576, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_split_pier_mid")
     m.add_box((576, 576, 160), (608, 704, 392), material="CONCRETE/CONCRETEWALL013B", label="turbine_split_under_ne")
     m.add_box((576, 576, 544), (608, 704, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_split_over_ne")
     m.add_box((576, 704, 160), (608, 736, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_split_wall_n")
-    _add_areaportal(m, (588, 208, 160), (596, 560, 392), "ap_turbine_split_cart")
-    _add_areaportal(m, (588, 576, 408), (596, 704, 544), "ap_turbine_split_skywalk")
-    # Perimeter roof-meeting seals so West Blast-Furnace Turbine Cathedral is 100% watertight for func_areaportal!
-    m.add_box((-1408, 96, 608), (-128, 128, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_west_south_seal")
-    m.add_box((-1440, 128, 560), (-1408, 384, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_west_subbay_seal")
-    m.add_box((-1024, 384, 384), (-960, 960, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_mid_spawn_top_seal")
+    # Perimeter roof-meeting seals for West Blast-Furnace Turbine Cathedral (trimmed cleanly to avoid all spine/ceiling overlaps!)
+    m.add_box((-1408, 96, 640), (-960, 128, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_west_south_seal_w")
+    m.add_box((-960, 96, 608), (-128, 128, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_west_south_seal")
+    m.add_box((-1440, 128, 560), (-1408, 256, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_west_subbay_seal")
+    m.add_box((-1024, 384, 416), (-960, 960, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_mid_spawn_top_seal")
+    m.add_box((-992, 384, 384), (-960, 960, 416), material="CONCRETE/CONCRETEWALL013B", label="turbine_mid_spawn_top_band")
     m.add_box((-992, 384, 160), (-960, 560, 384), material="METAL/WALL014D_HARBOR", label="turbine_mid_spawn_cheek_s")
     m.add_box((-992, 784, 160), (-960, 960, 384), material="METAL/WALL014D_HARBOR", label="turbine_mid_spawn_cheek_n")
     _add_areaportal(m, (-1020, 560, 160), (-1012, 784, 328), "ap_mid_spawn", target_door="mid_spawn_door")
@@ -1862,21 +1868,22 @@ def build() -> VMFMap:
     # High Cathedral Truss Arch framing CP 3 at Z=560..640 (100% ABOVE CP 3 sign sightline!)
     _add_steel_truss_span(detail, -960, 1024, -64, 1056, 560, 640, axis="x", panels=6, label="cp3_cathedral_truss")
 
-    # Widened East Steel Gantry Arch inside East Turbine Bay (352 HU clear between columns -> 0 narrow lane!)
-    m.add_box((768, 176, 160), (864, 208, 672), material="METAL/IBEAM001", label="turbine_gantry_east_col_s")
-    m.add_box((768, 560, 160), (864, 592, 672), material="METAL/IBEAM001", label="turbine_gantry_east_col_n")
+    # Widened East Steel Gantry Arch inside East Turbine Bay (columns stop at Z=464 under lintel; ties split around beam -> 0 Z-fighting!)
+    m.add_box((768, 176, 160), (864, 208, 464), material="METAL/IBEAM001", label="turbine_gantry_east_col_s")
+    m.add_box((768, 560, 160), (864, 592, 464), material="METAL/IBEAM001", label="turbine_gantry_east_col_n")
     m.add_box((768, 176, 480), (864, 592, 672), material="CONCRETE/CONCRETEWALL013B", label="turbine_gantry_east_beam")
-    detail.append(Brush.box((768, 128, 560), (864, 736, 672), material="METAL/IBEAM001", label="turbine_gantry_east_tie"))
-    detail.append(Brush.box((752, 160, 464), (880, 608, 488), material="METAL/IBEAM001", label="turbine_east_arch_lintel"))
+    detail.append(Brush.box((768, 128, 560), (864, 176, 672), material="METAL/IBEAM001", label="turbine_gantry_east_tie_s"))
+    detail.append(Brush.box((768, 592, 560), (864, 736, 672), material="METAL/IBEAM001", label="turbine_gantry_east_tie_n"))
+    detail.append(Brush.box((752, 160, 464), (880, 608, 480), material="METAL/IBEAM001", label="turbine_east_arch_lintel"))
 
-    # --- 3-TIER CONTESTABLE TURBINE CATWALK CIRCUIT FRAMING THE GRAND 35-DEG DIAGONAL SWEEP! ---
+    # --- 3-TIER CONTESTABLE TURBINE CATWALK CIRCUIT FRAMING THE GRAND DIAGONAL SWEEP! ---
     # 1. South Turbine Catwalk (Z=288) climbing from Z=208 East Turbine Floor (80 HU rise over 192 HU = 22.6 deg!)
     m.add_ramp(
         (864, 128, 208), (1056, 208, 288),
         ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A",
         label="turbine_south_ramp_low",
     )
-    _add_stair_stringers(detail, (864, 128, 208), (1056, 208, 288), ascend_toward="-x", label="turbine_s_trim")
+    _add_stair_stringers(detail, (864, 128, 208), (1056, 208, 288), ascend_toward="-x", sides=("n",), label="turbine_s_trim")
     m.add_box(
         (608, 128, 272), (864, 208, 288),
         material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"},
@@ -1886,8 +1893,8 @@ def build() -> VMFMap:
         detail.append(Brush.box((bx, 128, 160), (bx + 16, 152, 272), material="METAL/IBEAM001", label=f"turbine_sc_col_{bx}"))
 
     # 2. Tier-3 Overhead Gantry Skywalk (Z=408, slab Z=392..408 -> 232 HU clear headroom over Z=160 diagonal track!)
-    #    Flush to `turbine_north_retaining_wall` (Y=736) with solid support pedestal -> 0 Pit Gate dead-end alley!
-    m.add_box((608, 592, 160), (960, 736, 208), material="CONCRETE/CONCRETEWALL013", label="turbine_ne_ramp_pedestal")
+    #    Flush to `turbine_north_retaining_wall` (Y=736) with solid support pedestal from Z=0 -> 0 Z-fighting!
+    m.add_box((608, 592, 0), (960, 736, 208), material="CONCRETE/CONCRETEWALL013", label="turbine_ne_ramp_pedestal")
     m.add_ramp(
         (608, 592, 208), (1024, 736, 408),
         ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A",
@@ -1914,7 +1921,7 @@ def build() -> VMFMap:
         ascend_toward="+x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A",
         label="turbine_sw_connect_ramp",
     )
-    _add_stair_stringers(detail, (192, 128, 288), (448, 224, 408), ascend_toward="+x", label="turbine_sw_trim")
+    _add_stair_stringers(detail, (192, 128, 288), (448, 224, 408), ascend_toward="+x", sides=("n",), label="turbine_sw_trim")
     m.add_box(
         (-128, 128, 272), (192, 240, 288),
         material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"},
@@ -1970,23 +1977,23 @@ def build() -> VMFMap:
     m.add_ramp((192, 1024, 160), (480, 1056, 288), ascend_toward="-x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="turbine_ne_dummy_skip") if False else None
     # Put NE Machinery Bay ramp cleanly along Y=640..768, X=256..544 ascending +x (288 run / 128 rise = 24.0 deg, landing at X=448..576, Y=768..1024!)
     m.add_ramp((256, 640, 160), (544, 768, 288), ascend_toward="+x", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="turbine_ne_bay_ramp")
-    _add_stair_stringers(detail, (256, 640, 160), (544, 768, 288), ascend_toward="+x", label="turbine_neb_trim")
+    _add_stair_stringers(detail, (256, 640, 160), (544, 768, 288), ascend_toward="+x", sides=("s",), label="turbine_neb_trim")
     m.add_box((544, 640, 272), (576, 768, 288), material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"}, label="turbine_ne_bay_landing")
 
-    # Turbine Hall Industrial Cathedral Roof (extended west over Monumental West Cathedral Wing X=-1920..576 for watertight VIS!)
+    # Turbine Hall Industrial Cathedral Roof (extended west over Monumental West Cathedral Wing X=-1920..576)
     m.add_box((-1408, 128, 672), (1536, 768, 704), material="METAL/IMETAL005", face_materials={"top": "METAL/METALROOF005A"}, label="turbine_hall_roof_south")
     m.add_box((-1920, 768, 672), (576, 1600, 704), material="METAL/IMETAL005", face_materials={"top": "METAL/METALROOF005A"}, label="turbine_hall_roof_north")
     _add_sawtooth_roof(detail, -1408, 128, 1536, 768, 704, bays=7, tooth_height=112, axis="x", wall_mat="METAL/WALL011D", label="turbine_sawtooth_s")
     _add_sawtooth_roof(detail, -1920, 768, 576, 1568, 704, bays=6, tooth_height=96, axis="x", wall_mat="METAL/WALL011D", label="turbine_sawtooth_n")
-    for rx in (-896, -320, 256, 704):
+    for rx in (-896, -256, 256, 704):
         _add_steel_truss_span(detail, rx, 128, rx + 32, 1024, 608, 672, axis="y", panels=5, label=f"turbine_truss_{rx}")
     # Calibrated balanced steel-mill skylights & fixtures (glass panels + controlled lights -> Leg 3 CP 3 lum 0.75-1.15!)
     for lx, ly in ((1024, 384), (320, 384), (-256, 832), (-448, 1248), (-1152, 1248), (-1696, 1248), (0, 592), (0, 1184)):
         detail.append(Brush.box((lx - 96, ly - 24, 660), (lx + 96, ly + 24, 672), material="METAL/IBEAM001", face_materials={"bottom": "glass/glasswindow001a"}, label=f"turbine_skylight_{lx}_{ly}"))
         m.add_light((lx, ly, 584), color="232 230 226 260")
         _add_light_spot(m, (lx, ly, 600), pitch=-85, color="236 234 228 300")
-    # Prominent UNOBSTRUCTED CP 3 Sign centered in the grand Turbine Cathedral vista (visible >= 88% across final 1,500 HU!)
-    m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-320, 1580, 268), angles=(0, 270, 0), solid=0, skin=2)
+    # Prominent UNOBSTRUCTED CP 3 Sign mounted flush (6 HU from north wall Y=1600 -> 0 float!)
+    m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-320, 1594, 268), angles=(0, 270, 0), solid=0, skin=2)
     _add_cp_number_plaque(detail, -480, 1592, 320, facing="-y", num_mat="signs/number_03", label="cp3_plaque")
 
     # ==================================================================
@@ -1997,7 +2004,6 @@ def build() -> VMFMap:
     m.add_ramp((-128, 1056, 160), (0, 1408, 176), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR007", slope_material="METAL/METALFLOOR001A", label="ramp2_ease")
     m.add_box((0, 1056, 160), (576, 1408, 176), material="BRICK/WALL028", label="ramp2_main_sub")
     m.add_ramp((0, 1056, 176), (576, 1408, 320), ascend_toward="+x", material="BRICK/WALL028", slope_material="METAL/METALFLOOR001A", label="ramp2_main")
-    detail.append(Brush.box((-64, 1024, 160), (576, 1056, 344), material="METAL/IBEAM001", face_materials={"top": "METAL/METALTRIM02"}, label="ramp2_curb_south"))
 
     # Occluded North Smelting Flank Ramp (640x160 = 14 deg, 160 HU wide!) behind Refractory Brick Divider Wall
     m.add_ramp((-64, 1440, 160), (576, 1600, 320), ascend_toward="+x", material="BRICK/WALL028", slope_material="METAL/METALSTAIR001A", label="z4_north_smelting_flank_ramp")
@@ -2012,17 +2018,19 @@ def build() -> VMFMap:
 
     # Full-Width Smooth-Eased Crucible Core Approach Rise (1:10.7 ease Y=384..256, Z=320->332 + 1:4.92 climb Y=256..0, Z=332->384!)
     m.add_box((1664, 0, 0), (2816, 320, 320), material="BRICK/WALL029", label="finale_rise_base")
-    m.add_ramp((1664, 256, 320), (2368, 384, 332), ascend_toward="-y", material="BRICK/WALL028", slope_material="METAL/METALFLOOR001A", label="finale_crucible_ease_ramp")
+    m.add_ramp((1760, 256, 320), (2272, 384, 332), ascend_toward="-y", material="BRICK/WALL028", slope_material="METAL/METALFLOOR001A", label="finale_crucible_ease_ramp")
     m.add_box((1664, 0, 320), (2368, 256, 332), material="BRICK/WALL029", label="finale_crucible_ramp_sub")
     m.add_ramp((1664, 0, 332), (2368, 256, 384), ascend_toward="-y", material="BRICK/WALL028", slope_material="METAL/METALFLOOR001A", label="finale_crucible_approach_ramp")
-    # Matching 1:5 ramp inside East Foundry Flank Annex so flankers emerge flush onto Z=384!
-    m.add_ramp((2368, 0, 320), (2816, 320, 384), ascend_toward="-y", material="BRICK/WALL028", slope_material="METAL/METALSTAIR001A", label="finale_annex_flank_ramp")
+    # Matching 1:5 ramp strictly inside East Foundry Flank Annex interior (X=2384..2800 -> 0 wall Z-fighting!)
+    m.add_ramp((2384, 0, 320), (2800, 320, 384), ascend_toward="-y", material="BRICK/WALL028", slope_material="METAL/METALSTAIR001A", label="finale_annex_flank_ramp")
 
     # Elevated RED Refractory Crucible Core Finale Arena (Z=384), split cleanly around 224-HU Recessed Crucible Shaft
     # AND recessed Glowing Molten-Slag Floor Channels topped with steel grates (deep refractory brick + warm molten lights!)
     m.add_box((1664, -384, 0), (1792, 0, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_nw_apron")
     m.add_box((1856, -384, 0), (2112, 0, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_track_spine")
-    m.add_box((2176, -384, 0), (2816, 0, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_ne_apron")
+    m.add_box((2176, -384, 0), (2368, 0, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_ne_apron")
+    m.add_box((2368, -384, 0), (2816, -64, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_ne_apron_e")
+    m.add_box((2384, -64, 0), (2800, 0, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_annex_thresh")
     # Recessed Molten-Slag Floor Channels (dark charred refractory brick + calibrated molten glow under steel grates!)
     for tx0, tx1, tlbl in ((1792, 1856, "west"), (2112, 2176, "east")):
         m.add_box((tx0, -384, 0), (tx1, 0, 320), material="COALMINES/RED_BEAM1", face_materials={"top": "BRICK/WALL029"}, label=f"crucible_slag_trough_{tlbl}")
@@ -2032,7 +2040,10 @@ def build() -> VMFMap:
         m.add_light(((tx0 + tx1) * 0.5, -192, 412), color="255 140 44 85")
     m.add_box((1664, -1408, 0), (1856, -384, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_west_of_pit")
     m.add_box((2112, -1408, 0), (2816, -384, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_east_of_pit")
-    m.add_box((1856, -1408, 0), (2112, -640, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_south_of_pit")
+    m.add_box((1856, -1408, 0), (2112, -960, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_south_back")
+    # Recessed kiln chamber floor (Z=348) so `foundry_molten_harbor.mdl` at Z=352 sits 4 HU above solid floor (0 embedding!)
+    m.add_box((1856, -960, 0), (2112, -768, 348), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_kiln_floor")
+    m.add_box((1856, -768, 0), (2112, -640, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="finale_core_south_of_pit")
 
     # Roof & watertight areaportal-sealed North Smelting Flank (Y=1440..1600, X=576..2368) to seal Zone 3 <-> Zone 4 PVS!
     m.add_box((576, 1440, 512), (2368, 1600, 544), material="METAL/IMETAL005", face_materials={"top": "METAL/METALROOF005A"}, label="north_smelting_flank_roof")
@@ -2047,22 +2058,22 @@ def build() -> VMFMap:
 
     # Warm-Lit RED Refractory Smelting Corridor Enclosure (widened 352-HU west portal & 384-HU south portal!)
     m.add_wall_with_opening((576, 768, 320), (640, 1408, 672), axis="y", opening_center=1232, opening_width=352, opening_height=240, material="BRICK/WALL029", label="smelting_west_portal")
-    detail.append(Brush.box((560, 1048, 560), (656, 1416, 588), material="COALMINES/RED_BEAM1", label="smelting_west_lintel"))
+    detail.append(Brush.box((560, 1048, 556), (656, 1416, 584), material="COALMINES/RED_BEAM1", label="smelting_west_lintel"))
     m.add_wall_with_opening((640, 1408, 320), (2368, 1440, 672), axis="x", opening_center=1152, opening_width=160, opening_height=144, material="BRICK/WALL029", label="smelting_north_wall")
     # NE Kiln Baffle placed at X=1344..1664, Y=1232..1408 (leaves >=400 HU clear corridor for diagonal track!)
     m.add_box((1344, 1232, 320), (1664, 1408, 672), material="COALMINES/RED_WALL1_MIDDLE", label="smelting_kiln_baffle")
     _add_recessed_furnace_mouth(m, detail, 1504, 1232, 320, facing="-y", width=128, height=128, label="smelting_baffle_furnace")
     m.add_wall_with_opening((2304, 768, 320), (2368, 1408, 672), axis="y", opening_center=1152, opening_width=160, opening_height=144, material="BRICK/WALL029", label="smelting_east_wall")
     m.add_wall_with_opening((640, 768, 320), (2304, 800, 672), axis="x", opening_center=1984, opening_width=384, opening_height=240, material="BRICK/WALL029", label="smelting_south_portal")
-    detail.append(Brush.box((1784, 752, 560), (2184, 816, 588), material="COALMINES/RED_BEAM1", label="smelting_south_lintel"))
+    detail.append(Brush.box((1784, 752, 556), (2184, 816, 584), material="COALMINES/RED_BEAM1", label="smelting_south_lintel"))
     _add_areaportal(m, (604, 1056, 320), (612, 1408, 560), "ap_smelting_west")
     _add_areaportal(m, (1072, 1420, 320), (1232, 1428, 464), "ap_smelting_north")
     _add_areaportal(m, (2332, 1072, 320), (2340, 1232, 464), "ap_smelting_east")
     _add_areaportal(m, (1792, 780, 320), (2176, 788, 560), "ap_smelting_south")
 
-    m.add_box((560, 752, 672), (2384, 1456, 704), material="METAL/IMETAL005", face_materials={"top": "METAL/METALROOF005A"}, label="smelting_corridor_roof")
+    m.add_box((576, 768, 672), (2384, 1456, 704), material="METAL/IMETAL005", face_materials={"top": "METAL/METALROOF005A"}, label="smelting_corridor_roof")
     _add_sawtooth_roof(detail, 576, 768, 2368, 1440, 704, bays=5, tooth_height=96, axis="x", wall_mat="BRICK/WALL029", label="smelting_sawtooth")
-    for rx in (896, 1536, 1984):
+    for rx in (896, 1680, 1984):
         _add_steel_truss_span(detail, rx, 800, rx + 32, 1408, 608, 672, axis="y", panels=3, mat="COALMINES/RED_BEAM1", label=f"smelting_truss_{rx}")
     # Calibrated warm-neutral foundry fixtures in Smelting Corridor (balances red brick radiosity -> Leg 4 R/B 1.30-1.55!)
     for lx, ly in ((832, 1232), (1088, 992), (1536, 960), (1984, 960)):
@@ -2104,7 +2115,9 @@ def build() -> VMFMap:
     _add_steel_truss_span(detail, 1760, 272, 2272, 336, 608, 672, axis="x", panels=5, mat="METAL/IBEAM001", label="finale_approach_truss")
 
     # SCREENED DUAL-EXIT RED FINALE SPAWN WITH >=160 HU LEVEL EXTERIOR STAGING APRON!
-    m.add_box((2144, -2176, 0), (2816, -1408, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="red_finale_bastion_floor")
+    # Carved cleanly around `bastion_se_east_wall` (X=2720..2816, Y=-2176..-1760 -> 0 Z-fighting!)
+    m.add_box((2144, -2176, 0), (2720, -1760, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="red_finale_bastion_floor")
+    m.add_box((2144, -1760, 0), (2816, -1408, 384), material="BRICK/WALL029", face_materials={"top": "CONCRETE/CONCRETEFLOOR007B"}, label="red_finale_bastion_floor_n")
     red_finale_room = _add_dual_exit_spawn_room(
         m,
         "red",
@@ -2131,7 +2144,7 @@ def build() -> VMFMap:
     )
 
     # Exit A: Refractory-Brick East Maintenance Vestibule (X=2496..2784, Y=-1760..-128, Z=384 -> 544 ceiling, areaportal-sealed!)
-    m.add_box((2464, -1760, 384), (2496, -320, 560), material="BRICK/WALL029", label="red_vestibule_west_wall")
+    m.add_box((2464, -1760, 384), (2496, -320, 544), material="BRICK/WALL029", label="red_vestibule_west_wall")
     m.add_box((2464, -1760, 544), (2816, -64, 576), material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"}, label="red_vestibule_roof")
     m.add_box((2464, -128, 384), (2816, -64, 544), material="BRICK/WALL029", label="red_vestibule_north_cap")
     m.add_box((2384, -448, 384), (2464, -224, 544), material="BRICK/WALL028", label="red_vestibule_exit_baffle")
@@ -2142,24 +2155,24 @@ def build() -> VMFMap:
         _add_light_spot(m, (2640, vy, 524), pitch=-85, color="255 196 132 230")
 
     # Exit B: Full 256x192 HU Level Staging Apron (Y=-1760..-1568) -> West Refractory Stairwell (Y=-1568..-1216, 352x160 = 24.4 deg!)
-    m.add_box((2144, -1760, 384), (2176, -1216, 704), material="BRICK/WALL029", label="red_stairwell_west_wall")
-    m.add_box((2432, -1760, 384), (2464, -1216, 704), material="BRICK/WALL029", label="red_stairwell_east_wall")
+    m.add_box((2144, -1760, 384), (2176, -1216, 688), material="BRICK/WALL029", label="red_stairwell_west_wall")
+    m.add_box((2432, -1760, 384), (2464, -1216, 688), material="BRICK/WALL029", label="red_stairwell_east_wall")
     m.add_box((2144, -1760, 688), (2464, -1216, 720), material="METAL/METALROOF005A", label="red_stairwell_roof")
     m.add_ramp((2176, -1568, 384), (2432, -1216, 544), ascend_toward="+y", material="BRICK/WALL028", slope_material="METAL/METALSTAIR001A", label="red_finale_balcony_stair")
     _add_light_spot(m, (2304, -1664, 668), pitch=-85, color="255 196 132 230")
     _add_light_spot(m, (2304, -1392, 668), pitch=-80, color="255 196 132 230")
     m.add_box((2112, -1056, 544), (2432, -1024, 672), material="BRICK/WALL028", label="red_balcony_blast_parapet")
 
-    # --- OCTAGONAL RECESSED 224-HU MOLTEN-SLAG CRUCIBLE SHAFT (X=1856..2112, Y=-640..-384, Z=160 floor!) ---
-    m.add_box((1856, -640, 0), (2112, -384, 160), material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"}, label="crucible_pit_floor")
+    # --- OCTAGONAL RECESSED 256-HU MOLTEN-SLAG CRUCIBLE SHAFT (X=1856..2112, Y=-640..-384, Z=128 floor -> 0 molten prop embed!) ---
+    m.add_box((1856, -640, 0), (2112, -384, 128), material="METAL/IBEAM001", face_materials={"top": "METAL/METALFLOOR001A"}, label="crucible_pit_floor")
     for corner_poly, clbl in (
         ([(1856, -640), (1920, -640), (1856, -576)], "crucible_oct_sw"),
         ([(2112, -640), (2112, -576), (2048, -640)], "crucible_oct_se"),
         ([(1856, -384), (1856, -448), (1920, -384)], "crucible_oct_nw"),
         ([(2112, -384), (2048, -384), (2112, -448)], "crucible_oct_ne"),
     ):
-        detail.append(make_prism_brush(corner_poly, 160, 384, side_mat="COALMINES/RED_BEAM1", top_mat="SIGNS/HAZARD_YELLOW001", label=clbl))
-    # Molten metal pour prop grounded cleanly in pit + calibrated incandescent molten warmth (Leg 4 lum 1.15-1.45, R/B 1.25-1.55!)
+        detail.append(make_prism_brush(corner_poly, 128, 384, side_mat="COALMINES/RED_BEAM1", top_mat="SIGNS/HAZARD_YELLOW001", label=clbl))
+    # Molten metal pour prop grounded cleanly 4 HU above Z=128 pit floor (0 embedding!)
     m.add_prop("models/props_harbor/foundry_molten_harbor.mdl", (1984, -512, 132), angles=(0, 0, 0), solid=0)
     m.add_light((1984, -512, 232), color="255 120 34 340")
     m.add_light((1984, -512, 344), color="255 136 44 240")
@@ -2169,7 +2182,7 @@ def build() -> VMFMap:
         Entity(
             classname="trigger_hurt",
             properties={"damage": "1000", "damagetype": "32", "spawnflags": "1"},
-            brushes=[Brush.box((1856, -640, 160), (2112, -384, 248), material="TOOLS/TOOLSTRIGGER", label="crucible_pit_hurt")],
+            brushes=[Brush.box((1856, -640, 128), (2112, -384, 248), material="TOOLS/TOOLSTRIGGER", label="crucible_pit_hurt")],
         )
     )
     detail.append(Brush.box((1824, -672, 384), (2144, -640, 408), material="SIGNS/HAZARD_YELLOW001", label="crucible_curb_s"))
@@ -2180,7 +2193,7 @@ def build() -> VMFMap:
     m.add_prop("models/custom/train_bumper.mdl", (1984, -472, 384), angles=(0, 90, 0))
 
     # --- CONTESTABLE RED DEFENDER BALCONY (Z=544) + AUTHENTIC RECESSED MOLTEN SMELTING CORE CHAMBER ---
-    # Carves a deep 192-HU dark slag-brick kiln chamber (X=1856..2112, Y=-960..-744, Z=384..528) directly behind
+    # Carves a deep 192-HU dark slag-brick kiln chamber (X=1856..2112, Y=-960..-744, Z=348..528) directly behind
     # the sliding steel shutters, housing tilted glowing `foundry_molten_harbor.mdl`, fiery spotlights, steam & embers!
     m.add_box((1664, -1408, 528), (2144, -768, 544), material="COALMINES/RED_WALL1_MIDDLE", face_materials={"top": "METAL/METALFLOOR001A"}, label="red_crucible_balcony_w_deck")
     m.add_box((1664, -1408, 384), (1856, -768, 528), material="COALMINES/RED_WALL1_MIDDLE", label="red_crucible_balcony_w_pier")
@@ -2191,19 +2204,19 @@ def build() -> VMFMap:
     m.add_box((2368, -768, 384), (2464, -448, 544), material="BRICK/WALL028", face_materials={"top": "METAL/METALFLOOR001A"}, label="red_balcony_east_fill")
     # BLU West Balcony Contest Ramp (352 run x 160 rise = 24.4 deg, 100% clear of Crucible Shaft!)
     m.add_ramp((1664, -768, 384), (1792, -416, 544), ascend_toward="-y", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="balcony_ramp_west_blu")
-    _add_stair_stringers(detail, (1664, -768, 384), (1792, -416, 544), ascend_toward="-y", label="balc_w_trim")
+    _add_stair_stringers(detail, (1664, -768, 384), (1792, -416, 544), ascend_toward="-y", sides=("e",), label="balc_w_trim")
     # RED East Balcony Contest Ramp (352 run x 160 rise = 24.4 deg, 100% clear of Crucible Shaft & Vestibule Baffle!)
     m.add_ramp((2240, -768, 384), (2368, -416, 544), ascend_toward="-y", material="METAL/IBEAM001", slope_material="METAL/METALSTAIR001A", label="balcony_ramp_east_red")
-    _add_stair_stringers(detail, (2240, -768, 384), (2368, -416, 544), ascend_toward="-y", label="balc_e_trim")
-    # Monumental Blast-Furnace Mouth framing the deep recessed slag-brick molten smelting chamber!
-    _add_recessed_furnace_mouth(m, detail, 1984, -768, 384, facing="+y", width=192, height=144, label="crucible_south_furnace")
-    # Steep dark slag-brick kiln hearth chute + playerclip across kiln mouth + layered tilted glowing `foundry_molten_harbor.mdl`!
-    detail.append(Brush.wedge((1856, -960, 384), (2112, -768, 528), ascend_toward="-y", material="BRICK/WALL029", label="crucible_kiln_hearth"))
+    _add_stair_stringers(detail, (2240, -768, 384), (2368, -416, 544), ascend_toward="-y", sides=("w",), label="balc_e_trim")
+    # Monumental Blast-Furnace Mouth framing the deep recessed slag-brick molten smelting chamber (height=120 -> lintel flush under Z=528 deck!)
+    _add_recessed_furnace_mouth(m, detail, 1984, -768, 384, facing="+y", width=192, height=120, label="crucible_south_furnace")
+    # Steep dark slag-brick kiln hearth chute (Z=348..456) + playerclip + tilted glowing `foundry_molten_harbor.mdl` cleanly above hearth!
+    detail.append(Brush.wedge((1856, -960, 348), (2112, -768, 456), ascend_toward="-y", material="BRICK/WALL029", label="crucible_kiln_hearth"))
     # Invisible clip across kiln mouth so players cannot walk into the fiery smelting chamber (0 Pit Gate traps; light/steam/sparks pass freely!)
-    m.add_box((1856, -960, 384), (2112, -744, 528), material="TOOLS/TOOLSPLAYERCLIP", label="clip_crucible_kiln_chamber")
-    # Tilted vertical blazing molten metal curtain inside kiln chamber (front at Y=-755, 11 HU behind closed shutters!)
+    m.add_box((1856, -960, 348), (2112, -744, 528), material="TOOLS/TOOLSPLAYERCLIP", label="clip_crucible_kiln_chamber")
+    # Tilted vertical blazing molten metal curtain inside kiln chamber (8 HU above hearth -> 0 embedding!)
     m.add_prop("models/props_harbor/foundry_molten_harbor.mdl", (1984, -952, 464), angles=(80, 90, 0), solid=0)
-    # Secondary glowing molten slag pour pool on kiln chamber floor
+    # Secondary glowing molten slag pour pool on recessed Z=348 kiln chamber floor (4 HU above floor -> 0 embedding!)
     m.add_prop("models/props_harbor/foundry_molten_harbor.mdl", (1984, -856, 352), angles=(0, 90, 0), solid=0)
     # Calibrated localized molten orange-gold kiln spotlights + fiery heat steam jets + incandescent `env_spark` embers!
     m.add_light((1984, -792, 456), color="255 130 34 320")
@@ -2379,8 +2392,8 @@ def build() -> VMFMap:
         ("models/props_2fort/window006.mdl", (-1664, -1730, 84), (0, 270, 0), 0),
         ("models/props_coalmines/window3.mdl", (-1280, -1328, 96), (0, 0, 0), 0),
         ("models/props_trainyard/handrail128.mdl", (-1920, -1720, 160), (0, 90, 0), 0),
-        ("models/props_trainyard/handrail216.mdl", (-1600, -1720, 160), (0, 90, 0), 0),
-        ("models/props_harbor/blue_letter_sign_harbor01_ref.mdl", (-2928, -1888, 432), (0, 0, 0), 0),
+        ("models/props_trainyard/handrail216.mdl", (-1712, -1720, 160), (0, 90, 0), 0),
+        ("models/props_harbor/blue_letter_sign_harbor01_ref.mdl", (-2938, -1888, 432), (0, 0, 0), 0),
         ("models/props_harbor/blue_steam_whistle_harbor_ref.mdl", (-2016, -1536, 300), (0, 0, 0), 0),
         ("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (-2558, -1792, 168), (0, 0, 0), 0),
         ("models/props_gameplay/sign_gameplay01_witharrow_l.mdl", (-1336, -2108, 128), (0, 90, 0), 0),
@@ -2431,7 +2444,7 @@ def build() -> VMFMap:
         ("models/props_farm/roof_vent001.mdl", (256, -1920, 420), (0, 0, 0), 0),
         ("models/props_farm/air_intake.mdl", (1728, -1776, 444), (0, 90, 0), 0),
         ("models/props_2fort/chimney004.mdl", (256, -1440, 512), (0, 0, 0), 0),
-        ("models/props_2fort/chimney002.mdl", (1152, -928, 600), (0, 0, 0), 0),
+        ("models/props_2fort/chimney002.mdl", (1152, -912, 632), (0, 0, 0), 0),
         ("models/props_mining/crane001.mdl", (1024, -2200, 416), (0, 90, 0), 0),
         ("models/props_mining/crane002.mdl", (1920, -2192, 448), (0, 180, 0), 0),
         # Mounted flush on solid wall north of west doorway of Kiln Control House (0 HU float!)
@@ -2895,7 +2908,7 @@ def build() -> VMFMap:
         ((-2048, -2176, 0), (-864, -2144, 256), "north", "NATURE/ROCKWALL006", 5, 2, 28.0, 1.8, "vcliff_z1_south_rim"),
         ((-896, -2144, 0), (-864, -1792, 352), "west", "NATURE/ROCKWALL004", 3, 2, 30.0, 2.4, "vcliff_z1_slag_ridge_w"),
         ((-864, -1792, 0), (0, -1760, 352), "north", "COALMINES/BLENDGROUNDTOWALL_COALMINES", 4, 2, 34.0, 3.1, "vcliff_z1_slag_ridge_n"),
-        ((-1408, -544, 288), (0, -512, 608), "south", "NATURE/ROCKWALL006", 5, 2, 36.0, 3.9, "vcliff_z1_central_spine_s"),
+        ((-1408, -544, 344), (-256, -512, 608), "south", "NATURE/ROCKWALL006", 5, 2, 36.0, 3.9, "vcliff_z1_central_spine_s"),
         # Zone 2 Ramp 1 North Cliff, Upper Ravine West Cliff & South Kiln Rim Parapet Cliff
         ((0, -896, 224), (640, -864, 544), "south", "NATURE/ROCKWALL004", 4, 2, 32.0, 4.5, "vcliff_z2_ramp1_north"),
         ((608, -896, 208), (640, 96, 544), "east", "COALMINES/BLENDGROUNDTOWALL_COALMINES", 4, 2, 28.0, 5.2, "vcliff_z2_ravine_west"),
@@ -2906,9 +2919,11 @@ def build() -> VMFMap:
         ((2368, 1568, 320), (2784, 1600, 464), "south", "NATURE/ROCKWALL006", 3, 2, 30.0, 8.5, "vcliff_z4_east_yard_n"),
         ((1632, -1408, 560), (1664, 768, 768), "east", "COALMINES/BLENDGROUNDTOWALL_COALMINES", 6, 2, 36.0, 9.2, "vcliff_z4_spine_high"),
     ):
-        # Emit airtight solid structural backing 2 HU behind every vertical displacement face (eliminates ALL cliff-seam pockets!)
+        # Emit airtight solid structural backing 2 HU behind every vertical displacement face (skip where solid masonry already backs!)
         bx0, by0, bz0 = c_mins
         bx1, by1, bz1 = c_maxs
+        if bz0 == 0 and c_lbl == "vcliff_z1_north_quarry":
+            bz0 = 2
         if c_face == "east":
             b_mins, b_maxs = (bx0, by0, bz0), (bx1 - 2, by1, bz1)
         elif c_face == "west":
@@ -2917,7 +2932,7 @@ def build() -> VMFMap:
             b_mins, b_maxs = (bx0, by0 + 2, bz0), (bx1, by1, bz1)
         else:  # north
             b_mins, b_maxs = (bx0, by0, bz0), (bx1, by1 - 2, bz1)
-        if c_lbl != "vcliff_z2_ravine_east":  # already backed explicitly by z2_ravine_east_cliff_backing
+        if c_lbl not in ("vcliff_z2_ravine_east", "vcliff_z1_south_rim", "vcliff_z2_ravine_west", "vcliff_z4_spine_high"):
             m.add_box(b_mins, b_maxs, material="CONCRETE/CONCRETEWALL013", label=f"{c_lbl}_backing")
         m.add_displacement_sheet(
             c_mins, c_maxs, c_mat,
@@ -2935,16 +2950,16 @@ def build() -> VMFMap:
         ("overlays/concrete_track_overlay001", (-768, -1088, 2), 96, 48),
         ("overlays/concrete_track_overlay002", (-416, -1088, 2), 96, 48),
         ("overlays/concrete_track_overlay001", (-128, -1088, 2), 96, 48),
-        ("overlays/concrete_track_overlay002", (800, -1344, 160), 48, 96),
-        ("overlays/concrete_track_overlay001", (1024, -1792, 160), 96, 48),
+        ("overlays/concrete_track_overlay002", (856, -1384, 160), 48, 96),
+        ("overlays/concrete_track_overlay001", (1100, -1828, 160), 96, 48),
         ("overlays/concrete_track_overlay001", (1344, -1408, 160), 48, 96),
         ("overlays/concrete_track_overlay002", (1344, -1120, 160), 48, 96),
         ("overlays/concrete_track_overlay001", (1344, -64, 208), 48, 64),
         ("overlays/concrete_track_overlay002", (1344, 192, 208), 48, 96),
         ("overlays/concrete_track_overlay001", (1152, 384, 208), 96, 48),
-        ("overlays/concrete_track_overlay002", (480, 384, 160), 64, 48),
-        ("overlays/concrete_track_overlay001", (96, 656, 160), 64, 64),
-        ("overlays/concrete_track_overlay002", (-288, 928, 160), 64, 64),
+        ("overlays/concrete_track_overlay002", (480, 384, 160), 48, 48),
+        ("overlays/concrete_track_overlay001", (80, 624, 160), 48, 48),
+        ("overlays/concrete_track_overlay002", (-320, 720, 160), 48, 48),
         ("overlays/concrete_track_overlay001", (-448, 1232, 160), 96, 48),
         ("overlays/concrete_track_overlay002", (-192, 1232, 160), 96, 48),
         ("overlays/concrete_track_overlay001", (736, 1232, 320), 96, 48),
@@ -3420,51 +3435,72 @@ def build() -> VMFMap:
     # Features 4 dramatic off-axis diagonal sweeps (Zone 1 Ore Yard 32 deg, Zone 2 Kiln Sweep 32/27 deg,
     # Zone 3 Grand Turbine Cathedral 35/41 deg, Zone 4 Smelting Hall 21 deg)!
     # ==================================================================
-    path_points = [
-        (-2432, -1920, 64),   # 0: Start on elevated BLU Iron-Ore Dispatch Deck (+X)
-        (-2176, -1920, 64),   # 1: Dispatch descent top
-        (-1856, -1920, 12),   # 2: Dispatch 1:6 descent -> 1:12 easing
-        (-1728, -1920, 2),    # 3: Dispatch easing foot onto Z=2 apron (ZERO grade contact!)
-        (-1408, -1920, 2),    # 4: Begin 35-deg NE diagonal sweep across Ore Yard!
-        (-832, -1088, 2),     # 5: Enter widened 352-HU CP 1 Gatehouse Choke (1,012 HU @ 34.7 deg!)
-        (-256, -1088, 2),     # 6: CP 1 - Ore Hopper Yard
-        (-64, -1088, 2),      # 7: Ramp 1 smooth 1:8 easing foot
-        (64, -1088, 18),      # 8: Ramp 1 easing crest -> 1:4.06 main ramp
-        (640, -1088, 160),    # 9: Ramp 1 crest
-        (800, -1088, 160),    # 10: Begin sweeping diagonal S-curve through Kiln Yard!
-        (880, -1472, 160),    # 11: Diagonal SE leg 1 (392 HU @ 11.8 deg off-axis!)
-        (1088, -1792, 160),   # 12: Diagonal SE leg 2 (382 HU @ 33.0 deg off-axis!)
-        (1344, -1632, 160),   # 13: Diagonal NE sweep toward Sky-Bridge (302 HU @ 32.0 deg off-axis!)
-        (1344, -1024, 160),   # 14: Sky-Bridge smooth 1:8 easing foot
-        (1344, -896, 176),    # 15: Sky-Bridge easing crest -> 1:4 climb
-        (1344, -512, 272),    # 16: Sky-Bridge arched crown
-        (1344, -448, 272),    # 17: Crown crest end
-        (1344, -256, 224),    # 18: Sky-Bridge 1:4 descent -> 1:8 easing
-        (1344, -128, 208),    # 19: CP 2 - Molten Sky-Bridge (64 HU north on bridgehead -> tighter RED walk!)
-        (1344, 384, 208),     # 20: Turn -X into widened East Turbine Bay
-        (960, 384, 208),      # 21: East Turbine descent top
-        (768, 384, 172),      # 22: East Turbine 1:5.33 -> 1:10.7 easing
-        (640, 384, 160),      # 23: East Turbine descent foot into Multilevel Turbine Cathedral!
-        (544, 384, 160),      # 24: Begin GRAND 33-deg NW diagonal across Multilevel Molten Crossing Viaduct!
-        (-288, 928, 160),     # 25: Mid-Cathedral bend -> 41-deg NW sweep into CP 3 (994 HU @ 33.2 deg!)
-        (-640, 1232, 160),    # 26: Enter Monumental CP 3 Turbine Hall (465 HU @ 40.8 deg!)
-        (-320, 1232, 160),    # 27: CP 3 - Turbine Hall
-        (-128, 1232, 160),    # 28: Ramp 2 smooth 1:8 easing foot
-        (0, 1232, 176),       # 29: Ramp 2 easing crest -> 1:4 main climb
-        (576, 1232, 320),     # 30: Ramp 2 crest
-        (704, 1232, 320),     # 31: Begin full-span SE diagonal across Warm-Lit RED Refractory Smelting Hall!
-        (1856, 960, 320),     # 32: East Smelting Hall bend (1,184 HU @ 13.3 deg off-axis!)
-        (1984, 832, 320),     # 33: Diagonal entry into widened 384-HU Smelting South Portal (181 HU @ 45 deg!)
-        (1984, 384, 320),     # 34: Crucible Core approach smooth 1:10.7 easing foot
-        (1984, 256, 332),     # 35: Crucible Core easing crest -> 1:4.92 climb
-        (1984, 0, 384),       # 36: Crucible Core deck crest
-        (1984, -384, 384),    # 37: CP 4 - Crucible Core (Octagonal 224-HU Molten Shaft!)
-    ]
+    def _track_arc(cx: float, cy: float, r: float, a0_deg: float, a1_deg: float, n_steps: int, z: float) -> list[tuple[float, float, float]]:
+        return [
+            (
+                round(cx + r * math.cos(math.radians(a0_deg + (a1_deg - a0_deg) * (k / n_steps))), 1),
+                round(cy + r * math.sin(math.radians(a0_deg + (a1_deg - a0_deg) * (k / n_steps))), 1),
+                z,
+            )
+            for k in range(n_steps + 1)
+        ]
+
+    path_points = (
+        [
+            (-2432, -1920, 64),   # Start on elevated BLU Iron-Ore Dispatch Deck (+X)
+            (-2176, -1920, 64),   # Dispatch descent top
+            (-1856, -1920, 12),   # Dispatch 1:6 descent -> 1:12 easing
+            (-1728, -1920, 2),    # Dispatch easing foot onto Z=2 apron (ZERO grade contact!)
+            (-1408, -1920, 2),    # Begin 35-deg NE diagonal sweep across Ore Yard!
+            (-832, -1088, 2),     # Enter widened 352-HU CP 1 Gatehouse Choke
+            (-256, -1088, 2),     # CP 1 - Ore Hopper Yard
+            (-64, -1088, 2),      # Ramp 1 smooth 1:8 easing foot
+            (64, -1088, 18),      # Ramp 1 easing crest -> 1:4.06 main ramp
+            (640, -1088, 160),    # Ramp 1 crest
+            (736, -1088, 160),    # Exit Ramp 1 Crest Portal -> smooth R=120 right sweep into Kiln Yard
+        ]
+        + _track_arc(736, -1208, 120, 90, 0, 4, 160)[1:]
+        + [(856, -1384, 160)]
+        + _track_arc(1100, -1584, 244, 180, 360, 8, 160)
+        + [
+            (1344, -1312, 160),   # Straighten North toward Sky-Bridge South Gatehouse
+            (1344, -1024, 160),   # Sky-Bridge smooth 1:8 easing foot
+            (1344, -896, 176),    # Sky-Bridge easing crest -> 1:4 climb
+            (1344, -512, 272),    # Sky-Bridge arched crown
+            (1344, -448, 272),    # Crown crest end
+            (1344, -256, 224),    # Sky-Bridge 1:4 descent -> 1:8 easing
+            (1344, -128, 208),    # CP 2 - Molten Sky-Bridge
+            (1344, 384, 208),     # Turn -X into widened East Turbine Bay
+            (960, 384, 208),      # East Turbine descent top
+            (768, 384, 172),      # East Turbine 1:5.33 -> 1:10.7 easing
+            (640, 384, 160),      # East Turbine descent foot into Multilevel Turbine Cathedral!
+            (544, 384, 160),      # Begin wide smooth S-sweep across Multilevel Molten Crossing Viaduct!
+            (416, 432, 160),
+            (256, 520, 160),
+            (80, 624, 160),
+            (-96, 688, 160),
+            (-240, 720, 160),
+        ]
+        + _track_arc(-384, 976, 256, 270, 90, 8, 160)
+        + [
+            (-320, 1232, 160),    # CP 3 - Turbine Hall
+            (-128, 1232, 160),    # Ramp 2 smooth 1:8 easing foot
+            (0, 1232, 176),       # Ramp 2 easing crest -> 1:4 main climb
+            (576, 1232, 320),     # Ramp 2 crest
+            (704, 1232, 320),     # Begin full-span SE diagonal across Warm-Lit RED Refractory Smelting Hall!
+            (1856, 960, 320),     # East Smelting Hall bend
+            (1984, 832, 320),     # Diagonal entry into widened 384-HU Smelting South Portal
+            (1984, 384, 320),     # Crucible Core approach smooth 1:10.7 easing foot
+            (1984, 256, 332),     # Crucible Core easing crest -> 1:4.92 climb
+            (1984, 0, 384),       # Crucible Core deck crest
+            (1984, -384, 384),    # CP 4 - Crucible Core (Octagonal Molten Shaft!)
+        ]
+    )
     checkpoints = [
-        (6, "Ore Hopper Yard"),
-        (19, "Molten Sky-Bridge"),
-        (27, "Turbine Hall"),
-        (37, "Crucible Core"),
+        (path_points.index((-256, -1088, 2)), "Ore Hopper Yard"),
+        (path_points.index((1344, -128, 208)), "Molten Sky-Bridge"),
+        (path_points.index((-320, 1232, 160)), "Turbine Hall"),
+        (len(path_points) - 1, "Crucible Core"),
     ]
     pl_info = m.add_payload_system(
         path_points=path_points,

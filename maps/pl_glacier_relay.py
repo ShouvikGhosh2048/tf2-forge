@@ -194,7 +194,7 @@ def _add_glacier_mass(
     vis_curtain_axis: str | None = None,
     label: str,
 ) -> None:
-    """Solid VIS-sealing glacier massif with watertight peaked alpine ridge & zero-gap TOOLSSKYBOX VIS curtain."""
+    """Solid VIS-sealing glacier massif with watertight peaked alpine ridge (no interior TOOLSSKYBOX curtains)."""
     m.add_box((x0, y0, z_low), (x1, y1, z_mid), material="NATURE/CLIFFFACE002A", label=f"{label}_low")
     m.add_box(
         (x0, y0, z_mid),
@@ -232,7 +232,6 @@ def _add_glacier_mass(
                 label=f"{label}_slope_e",
             )
             clip_base = z_top + slope_rise
-        m.add_box((xm - 16.0, y0, clip_base), (xm + 16.0, y1, sky_top), material="TOOLS/TOOLSSKYBOX", label=f"vis_{label}")
     elif vis_curtain_axis == "x":
         ym = (y0 + y1) * 0.5
         if slope_rise > 0 and (y1 - y0) >= 96.0:
@@ -260,7 +259,6 @@ def _add_glacier_mass(
                 label=f"{label}_slope_n",
             )
             clip_base = z_top + slope_rise
-        m.add_box((x0, ym - 16.0, clip_base), (x1, ym + 16.0, sky_top), material="TOOLS/TOOLSSKYBOX", label=f"vis_{label}")
     elif slope_dir in ("+x", "-x", "+y", "-y") and slope_rise > 0:
         m.add_ramp(
             (x0, y0, z_top),
@@ -318,8 +316,8 @@ def _add_asymmetric_roof(
             step = max(96.0, (rx1 - rx0) / 5.0)
             cx = rx0 + 24.0
             while cx < rx1 - 12.0:
-                detail.append(Brush.box((cx - 6, ry0 - 4, z0 - 12), (cx + 6, ry0 + 16, z0), material="WOOD/WOOD_BEAM03"))
-                detail.append(Brush.box((cx - 6, ry1 - 16, z0 - 12), (cx + 6, ry1 + 4, z0), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((cx - 6, ry0 - 4, z0 - 13), (cx + 6, ry0 + 15, z0 - 1), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((cx - 6, ry1 - 15, z0 - 13), (cx + 6, ry1 + 4, z0 - 1), material="WOOD/WOOD_BEAM03"))
                 cx += step
     else:
         xm = round(rx0 + (rx1 - rx0) * ridge_bias, 1)
@@ -344,8 +342,8 @@ def _add_asymmetric_roof(
             step = max(96.0, (ry1 - ry0) / 5.0)
             cy = ry0 + 24.0
             while cy < ry1 - 12.0:
-                detail.append(Brush.box((rx0 - 4, cy - 6, z0 - 12), (rx0 + 16, cy + 6, z0), material="WOOD/WOOD_BEAM03"))
-                detail.append(Brush.box((rx1 - 16, cy - 6, z0 - 12), (rx1 + 4, cy + 6, z0), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((rx0 - 4, cy - 6, z0 - 13), (rx0 + 15, cy + 6, z0 - 1), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((rx1 - 15, cy - 6, z0 - 13), (rx1 + 4, cy + 6, z0 - 1), material="WOOD/WOOD_BEAM03"))
                 cy += step
     add_func_detail(m, detail)
 
@@ -393,8 +391,8 @@ def _add_gable_roof(
             step = max(96.0, (rx1 - rx0) / 5.0)
             cx = rx0 + 16.0
             while cx < rx1 - 8.0:
-                detail.append(Brush.box((cx - 6, ry0 - 4, z0 - 12), (cx + 6, ry0 + 14, z0), material="WOOD/WOOD_BEAM03"))
-                detail.append(Brush.box((cx - 6, ry1 - 14, z0 - 12), (cx + 6, ry1 + 4, z0), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((cx - 6, ry0 - 4, z0 - 13), (cx + 6, ry0 + 13, z0 - 1), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((cx - 6, ry1 - 13, z0 - 13), (cx + 6, ry1 + 4, z0 - 1), material="WOOD/WOOD_BEAM03"))
                 cx += step
     else:
         xm = (rx0 + rx1) * 0.5
@@ -419,8 +417,8 @@ def _add_gable_roof(
             step = max(96.0, (ry1 - ry0) / 5.0)
             cy = ry0 + 16.0
             while cy < ry1 - 8.0:
-                detail.append(Brush.box((rx0 - 4, cy - 6, z0 - 12), (rx0 + 14, cy + 6, z0), material="WOOD/WOOD_BEAM03"))
-                detail.append(Brush.box((rx1 - 14, cy - 6, z0 - 12), (rx1 + 4, cy + 6, z0), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((rx0 - 4, cy - 6, z0 - 13), (rx0 + 13, cy + 6, z0 - 1), material="WOOD/WOOD_BEAM03"))
+                detail.append(Brush.box((rx1 - 13, cy - 6, z0 - 13), (rx1 + 4, cy + 6, z0 - 1), material="WOOD/WOOD_BEAM03"))
                 cy += step
     add_func_detail(m, detail)
 
@@ -446,6 +444,7 @@ def _add_walkable_building(
     gable_axis: str = "x",
     light_color: str = "240 226 204 320",
     add_trim: bool = True,
+    floor_mode: str = "raised",
     label: str = "bldg",
 ) -> None:
     """Walkable TF2 building with doorway cutouts, func_detail pilasters/rafters, and interior light."""
@@ -454,7 +453,10 @@ def _add_walkable_building(
     cy = (y0 + y1) * 0.5
 
     if z0 > 0:
-        m.add_box((x0, y0, z0 - 16.0), (x1, y1, z0), material=floor_mat, label=f"{label}_floor")
+        if floor_mode == "slab":
+            m.add_box((x0, y0, z0 - 16.0), (x1, y1, z0), material=floor_mat, label=f"{label}_floor")
+        elif floor_mode == "raised":
+            m.add_box((x0 + t, y0 + t, z0), (x1 - t, y1 - t, z0 + 2.0), material=floor_mat, label=f"{label}_floor")
 
     roof_h = 16.0
     overhang = 0.0 if roof_deck else 16.0
@@ -505,16 +507,16 @@ def _add_walkable_building(
         detail: list[Brush] = []
         for px in (x0 - 4, x1 - 12):
             for py in (y0 - 4, y1 - 12):
-                detail.append(Brush.box((px, py, z0), (px + 16, py + 16, z1 + roof_h), material=trim_mat))
+                detail.append(Brush.box((px, py, z0 + 1), (px + 16, py + 16, z1 - 1), material=trim_mat))
         if x1 - x0 >= y1 - y0:
             jx = x0 + 80.0
             while jx < x1 - 48.0:
-                detail.append(Brush.box((jx - 6, y0 + t, z1 - 10), (jx + 6, y1 - t, z1), material=trim_mat))
+                detail.append(Brush.box((jx - 6, y0 + t + 1, z1 - 10), (jx + 6, y1 - t - 1, z1 - 1), material=trim_mat))
                 jx += 128.0
         else:
             jy = y0 + 80.0
             while jy < y1 - 48.0:
-                detail.append(Brush.box((x0 + t, jy - 6, z1 - 10), (x1 - t, jy + 6, z1), material=trim_mat))
+                detail.append(Brush.box((x0 + t + 1, jy - 6, z1 - 10), (x1 - t - 1, jy + 6, z1 - 1), material=trim_mat))
                 jy += 128.0
         add_func_detail(m, detail)
 
@@ -1203,22 +1205,7 @@ def build() -> VMFMap:
         m, 2944, -2560, 3200, 1536, z_low=-256, z_mid=368, z_top=528, sky_top=SKY_Z,
         slope_dir="+x", slope_rise=64, label="rim_east",
     )
-    # Watertight TOOLSSKYBOX VIS curtains sealing Zone 1 <-> Zone 2 <-> Zone 4 completely from -256 to SKY_Z!
-    # Also cap unreachable behind-conduit north rim air (Y=1536..2048, Z=784..SKY_Z) -> slashes largest-area share < 62%!
-    m.add_box((2944, -2560, 592), (3200, 1536, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_cap_rim_east")
-    m.add_box((-3392, -1664, 512), (-3072, 1536, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_cap_rim_west")
-    m.add_box((-896, 1536, 784), (1120, 2048, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_cap_rim_north_conduit")
-    m.add_box((1536, 1536, 784), (3200, 2048, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_cap_rim_north_e")
-    m.add_box((1120, 1920, 784), (1536, 2048, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_cap_rim_north_back")
-    m.add_box((-752, -2944, -256), (-720, -2624, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_south_vista_z1_z2")
-    m.add_box((1584, -2944, -256), (1616, -2624, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_south_vista_z2_z4")
-    # Solid snow-ridge spine + watertight TOOLSSKYBOX linking spine_east_glacier_n (Y=768) to vis_glacier_conduit_ridge (Y=1152)!
-    m.add_box((1584, 768, 784), (1616, 1152, 896), material="NATURE/SNOWWALL003A", face_materials={"top": "NATURE/SNOW_FULL001"}, label="ridge_east_spine_to_conduit")
-    m.add_box((1584, 768, 896), (1616, 1152, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_east_spine_to_conduit")
-    # Solid snow-ridge spine + watertight TOOLSSKYBOX sealing NE corner down to Z=704 (0 gap above massif_ne_divider Z=720!)
-    m.add_box((2240, 720, 704), (2272, 1168, 896), material="NATURE/SNOWWALL003A", face_materials={"top": "NATURE/SNOW_FULL001"}, label="ridge_ne_corner_seal")
-    m.add_box((2240, 720, 896), (2272, 1168, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_ne_corner_seal")
-    m.add_box((2944, 720, 528), (3200, 752, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_ne_divider_to_shell")
+    # Interior TOOLSSKYBOX VIS curtains removed so Source PVS never slices buildings/cliffs or causes mesh pop-in!
     # North-west upper glacier rim (lowered to 448+64 so 3D skybox western peaks shine cleanly!)
     _add_glacier_mass(
         m, -3392, -1664, -3072, 1536, z_low=-256, z_mid=288, z_top=448, sky_top=SKY_Z,
@@ -1280,8 +1267,8 @@ def build() -> VMFMap:
         label="south_parapet_z2",
     )
     m.add_box(
-        (1632, -2624, -256),
-        (2976, -2560, 832),
+        (1664, -2624, -256),
+        (2944, -2560, 832),
         material="BRICK/WALL028",
         face_materials={"north": "COALMINES/RED_WALL3_MIDDLE", "top": "METAL/METALROOF005A"},
         label="z4_hall_wall_south",
@@ -1354,16 +1341,20 @@ def build() -> VMFMap:
         (2240, 1472, 2560, 1536, 720, None, 0, None, "seal_ne_server_north"),
     ):
         _add_glacier_mass(
-            m, mx0, my0, mx1, my1, z_low=-256, z_mid=320, z_top=mtop, sky_top=SKY_Z,
+            m, mx0, my0, mx1, my1,
+            z_low=208 if mlbl.startswith("seal_") else -256,
+            z_mid=320,
+            z_top=mtop,
+            sky_top=SKY_Z,
             slope_dir=sdir, slope_rise=srise, vis_curtain_axis=vax, label=mlbl,
         )
 
     # Compact oblique rock buttresses only at key corners (removed giant 900-1120 HU flat peak_* slabs blocking 3D skybox!)
     oblique_shoulders: list[tuple[list[tuple[float, float]], float, float, float, bool, str]] = [
-        ([(-2944, -1024), (-2688, -1024), (-2720, -768), (-2944, -800)], 0, 272, 464, True, "crag_z1_nw1"),
-        ([(-1728, -1184), (-1664, -1088), (-1672, -832), (-1728, -768)], 0, 256, 448, True, "crag_z1_canyon_w"),
-        ([(1664, 128), (1712, 192), (1712, 448), (1664, 512)], 256, 416, 528, True, "crag_z4_west_rib"),
-        ([(2896, 128), (2944, 64), (2944, 480), (2896, 416)], 256, 416, 528, True, "crag_z4_east_rib"),
+        ([(-2943, -1023), (-2688, -1023), (-2720, -768), (-2943, -800)], 0, 272, 464, True, "crag_z1_nw1"),
+        ([(-1727, -1184), (-1664, -1088), (-1672, -832), (-1727, -768)], 0, 256, 448, True, "crag_z1_canyon_w"),
+        ([(1665, 128), (1712, 192), (1712, 448), (1665, 512)], 256, 415, 528, True, "crag_z4_west_rib"),
+        ([(2896, 128), (2943, 64), (2943, 480), (2896, 416)], 256, 415, 528, True, "crag_z4_east_rib"),
     ]
     for poly, z0, zm, zt, is_det, lbl in oblique_shoulders:
         _add_oblique_crag(m, poly, z0, zm, zt, sky_top=SKY_Z, clip=not is_det, as_detail=is_det, label=lbl)
@@ -1933,11 +1924,30 @@ def build() -> VMFMap:
         face_materials={"top": "NATURE/SNOWFLOOR001A"},
         label="z1_ramp1_apron_north_pad",
     )
+    # Split blu_yard_apron cleanly around blu_spawn_outpost_floor (-3040..-2688, -2272..-1824) -> ZERO Z-fighting!
     m.add_box(
-        (-3072, -2304, 0),
+        (-2688, -2304, 0),
         (-1728, -1664, 2),
         material="CONCRETE/CONCRETEFLOOR003",
         label="blu_yard_apron",
+    )
+    m.add_box(
+        (-3072, -1824, 0),
+        (-2688, -1664, 2),
+        material="CONCRETE/CONCRETEFLOOR003",
+        label="blu_yard_apron_north_alley",
+    )
+    m.add_box(
+        (-3072, -2304, 0),
+        (-2688, -2272, 2),
+        material="CONCRETE/CONCRETEFLOOR003",
+        label="blu_yard_apron_south_lip",
+    )
+    m.add_box(
+        (-3072, -2272, 0),
+        (-3040, -1824, 2),
+        material="CONCRETE/CONCRETEFLOOR003",
+        label="blu_yard_apron_west_lip",
     )
 
     # DUAL-EXIT INITIAL BLU SPAWN ("Outpost Logistics Spawn", >= 74 HU grid spacing!)
@@ -1987,8 +1997,8 @@ def build() -> VMFMap:
 
     # BLU Outpost Spawn Interior & Exterior Dressing (clear of all 12 spawn hulls >= 24 HU!)
     m.add_prop("models/props_trainyard/awning001.mdl", (-2686, -2048, 192), angles=(0, 0, 0), solid=0)
-    m.add_prop("models/props_2fort/chimney006.mdl", (-2928, -1968, 312), angles=(0, 0, 0))
-    m.add_prop("models/props_forest/chimney03.mdl", (-2816, -2144, 312), angles=(0, 0, 0), solid=0)
+    m.add_prop("models/props_2fort/chimney006.mdl", (-2864, -1968, 334), angles=(0, 0, 0))
+    m.add_prop("models/props_forest/chimney03.mdl", (-2864, -2144, 334), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_lights/lamp002.mdl", (-2684, -1888, 2), angles=(0, 270, 0), solid=0)
     m.add_prop("models/props_lights/walllight001a.mdl", (-2686, -2192, 168), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_2fort/fire_extinguisher.mdl", (-2736, -2224, 2), angles=(0, 90, 0), solid=0)
@@ -1998,7 +2008,7 @@ def build() -> VMFMap:
     m.add_prop("models/props_farm/junction_box.mdl", (-2686, -2208, 96), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_farm/gutter_pipe_128.mdl", (-2684, -1828, 128), angles=(0, 0, 0), solid=0)
 
-    # BLU North Snow-Shed Logistics Depot (Z=2..144 -> roof deck Z=160; smooth 24.2-deg ramp + 3 leak-free func_areaportals!)
+    # BLU North Snow-Shed Logistics Depot (Z=2..144 -> roof deck Z=160; smooth 24.2-deg ramp)
     _add_walkable_building(
         m,
         -2208,
@@ -2015,9 +2025,6 @@ def build() -> VMFMap:
         roof_deck=True,
         label="z1_blu_snow_shed",
     )
-    _add_areaportal(m, (-2204, -1808, 2), (-2196, -1680, 122), label="ap_z1_shed_w")
-    _add_areaportal(m, (-2032, -1820, 2), (-1904, -1812, 122), label="ap_z1_shed_s")
-    _add_areaportal(m, (-1740, -1808, 2), (-1732, -1680, 122), label="ap_z1_shed_e")
     # 352 HU run x 158 HU rise = 24.2 deg (<= 1:2!), with >= 160 HU unobstructed west landing from BLU spawn!
     m.add_ramp(
         (-2560, -1808, 2),
@@ -2096,7 +2103,7 @@ def build() -> VMFMap:
         ("models/props_2fort/tire002.mdl", (-1344, -2240, 4), (0, 30, 0), 6),
         ("models/props_mvm/construction_light02.mdl", (-1696, -1472, 0), (0, 45, 0), 6),
         ("models/props_barnblitz/track_switchbox_bb.mdl", (-1536, -1968, 0), (0, 90, 0), 2),
-        ("models/props_gameplay/sign_barricade001a.mdl", (-1280, -1968, 0), (0, 180, 0), 6),
+        ("models/props_gameplay/sign_barricade001a.mdl", (-1760, -2176, 2), (0, 180, 0), 6),
         ("models/props_hydro/road_bumper01.mdl", (-2048, -2272, 14), (0, 0, 0), 6),
         ("models/props_hydro/road_bumper01.mdl", (-1664, -2272, 14), (0, 0, 0), 6),
         ("models/props_well/hand_truck01.mdl", (-2160, -1792, 2), (0, 25, 0), 6),
@@ -2174,11 +2181,8 @@ def build() -> VMFMap:
     m.add_box((-1168, -1008, 412), (-496, -752, SKY_Z), material="TOOLS/TOOLSPLAYERCLIP", label="clip_ramp1_north_shed")
     add_func_detail(
         m,
-        [Brush.box((bx, -928, 288), (bx + 16, -768, 304), material="WOOD/WOOD_BEAM03") for bx in (-1088, -928, -768, -608)],
+        [Brush.box((bx, -927, 288), (bx + 16, -769, 303), material="WOOD/WOOD_BEAM03") for bx in (-1088, -928, -768, -608)],
     )
-    # Two leak-free func_areaportals sealing the occluded North Timber Snow-Shed Flank Tunnel!
-    _add_areaportal(m, (-1144, -928, 0), (-1128, -768, 304), label="ap_z1_nflank_w")
-    _add_areaportal(m, (-624, -928, 160), (-608, -768, 304), label="ap_z1_nflank_e")
     m.add_light((-832, -848, 280), color="255 215 155 320")
     m.add_prop("models/props_lights/light_cone_farm.mdl", (-832, -848, 288), angles=(0, 0, 0), solid=0)
     # Lane 3 (South): South Snow-Bank Climb (640 run x 160 rise = 14.0 deg)
@@ -2262,7 +2266,7 @@ def build() -> VMFMap:
         label="z2_snow_gully_subfloor_disp",
     )
     m.add_box(
-        (416, -1856, -256),
+        (816, -1856, -256),
         (1376, -1728, 64),
         material="BRICK/COBBLEWALL001_SNOW",
         face_materials={"top": "NATURE/SNOWFLOOR001A"},
@@ -2296,7 +2300,7 @@ def build() -> VMFMap:
         label="z2_weather_foundation_slab",
     )
     m.add_box(
-        (416, -1856, -192),
+        (416, -1856, -256),
         (816, -1728, 160),
         material="BRICK/COBBLEWALL001_SNOW",
         face_materials={"top": "WOOD/WOOD_FLOOR002"},
@@ -2332,10 +2336,17 @@ def build() -> VMFMap:
     # Non-overlapping around cp2_relay_pavilion (1024..1344, -896..-384) & cp2_relay_comms_wing (1152..1344, -1024..-896)!
     m.add_box(
         (992, -1408, 144),
-        (1248, -896, 160),
+        (1152, -896, 160),
         material="METAL/IBEAM001B",
         face_materials={"top": "CONCRETE/CONCRETEFLOOR007", "bottom": "METAL/IMETAL001"},
         label="z2_undercroft_deck_sw",
+    )
+    m.add_box(
+        (1152, -1408, 144),
+        (1248, -1024, 160),
+        material="METAL/IBEAM001B",
+        face_materials={"top": "CONCRETE/CONCRETEFLOOR007", "bottom": "METAL/IMETAL001"},
+        label="z2_undercroft_deck_sw_south",
     )
     m.add_box(
         (992, -896, 144),
@@ -2434,13 +2445,20 @@ def build() -> VMFMap:
     )
     # Parapet wall separating East Snow-Trench from Relay Courtyard
     m.add_box((1344, -1408, 160), (1376, -384, 240), material="BRICK/COBBLEWALL001_SNOW", label="z2_trench_parapet")
-    # BLU Forward Spawn 1 Solid Foundation & Vestibule (X=16..512, Y=-704..-320, Z=160)
+    # BLU Forward Spawn 1 Solid Foundation (Z=-192..128 under spawn floor) & Outdoor Vestibule (X=432..512, Z=-192..160)
     m.add_box(
         (16, -704, -192),
+        (432, -320, 128),
+        material="CONCRETE/CONCRETEWALL009",
+        face_materials={"top": "TOOLS/TOOLSNODRAW"},
+        label="blu_fwd1_foundation",
+    )
+    m.add_box(
+        (432, -704, -192),
         (512, -320, 160),
         material="CONCRETE/CONCRETEWALL009",
         face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
-        label="blu_fwd1_foundation",
+        label="blu_fwd1_vestibule",
     )
 
     # --- CP 1 LANDMARKS: OUTPOST RIDGE GATEHOUSE & WATCH-LODGE (FIXED <= 1:2 RAMPS + CLEAR LANDINGS!) ---
@@ -2457,9 +2475,9 @@ def build() -> VMFMap:
     add_func_detail(
         m,
         [
-            Brush.box((-272, -1328, 416), (-112, -976, 440), material="WOOD/WOOD_BEAM03"),
-            Brush.box((-272, -1328, 160), (-248, -1304, 416), material="WOOD/WOOD_BEAM03"),
-            Brush.box((-272, -1000, 160), (-248, -976, 416), material="WOOD/WOOD_BEAM03"),
+            Brush.box((-272, -1328, 415), (-112, -976, 439), material="WOOD/WOOD_BEAM03"),
+            Brush.box((-272, -1328, 161), (-248, -1304, 414), material="WOOD/WOOD_BEAM03"),
+            Brush.box((-272, -1000, 161), (-248, -976, 414), material="WOOD/WOOD_BEAM03"),
         ],
     )
     _add_asymmetric_roof(
@@ -2487,7 +2505,7 @@ def build() -> VMFMap:
     m.add_prop("models/props_forest/icicle_lrg_straight.mdl", (-258, -1152, 416), angles=(0, 180, 0), solid=0)
     m.add_prop("models/props_forest/icicle_lrg_corner.mdl", (-258, -1320, 416), angles=(0, 180, 0), solid=0)
     m.add_prop("models/props_2fort/weathervane001.mdl", (-216, -1152, 578), angles=(0, 35, 0), solid=0)
-    m.add_prop("models/props_forest/chimney02.mdl", (-192, -1392, 504), angles=(0, 0, 0), solid=0)
+    m.add_prop("models/props_forest/chimney02.mdl", (-212, -1392, 560), angles=(0, 0, 0), solid=0)
 
     # Contestable Outpost Watch-Lodge (X=-160..64, Y=-896..-768, Z=160..304 -> roof deck Z=320!)
     # BOTH west & east ramps are 352 HU run x 160 HU rise = 24.4 deg (<= 1:2!) with >= 160 HU clear landings!
@@ -2539,7 +2557,7 @@ def build() -> VMFMap:
     # AND real carved framed glass observation windows on BOTH East (facing CP 2 cart approach!) & West walls!
     # Roof at Z=320 + pitched gable to 368 keeps CP 2 'B' sign (Z=448) >= 85% unobstructed!
     rb_x0, rb_y0, rb_x1, rb_y1, rb_z0, rb_z1 = 496.0, -1216.0, 640.0, -912.0, 160.0, 320.0
-    m.add_box((rb_x0, rb_y0, rb_z0 - 16), (rb_x1, rb_y1, rb_z0), material="WOOD/WOOD_FLOOR002", label="z2_relay_booth_floor")
+    m.add_box((rb_x0 + 16, rb_y0 + 16, rb_z0), (rb_x1 - 16, rb_y1 - 16, rb_z0 + 2), material="WOOD/WOOD_FLOOR002", label="z2_relay_booth_floor")
     m.add_box(
         (rb_x0 - 12, rb_y0 - 12, rb_z1),
         (rb_x1 + 12, rb_y1 + 12, rb_z1 + 16),
@@ -2731,7 +2749,7 @@ def build() -> VMFMap:
     )
     # Weather Station Props & Storytelling (cleanly aligned to X=544..864 & 128-HU doorways!)
     m.add_prop("models/props_trainyard/handrail128.mdl", (608, -1352, 304), angles=(0, 90, 0), solid=0)
-    m.add_prop("models/props_rooftop/roof_dish001.mdl", (704, -1592, 528), angles=(0, 45, 0), solid=0)
+    m.add_prop("models/props_rooftop/roof_dish001.mdl", (704, -1636, 546), angles=(0, 45, 0), solid=0)
     m.add_prop("models/props_rooftop/antenna01a.mdl", (816, -1648, 544), angles=(0, 20, 0), solid=0)
     m.add_prop("models/props_2fort/chimney001.mdl", (608, -1648, 464), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_spytech/control_room_console02.mdl", (704, -1632, 304), angles=(0, 90, 0), solid=6)
@@ -2759,6 +2777,7 @@ def build() -> VMFMap:
         door_width=128,
         door_height=128,
         roof_deck=True,
+        floor_mode="slab",
         label="cp2_relay_pavilion",
     )
     # FIXED Pavilion North Ramp: 352 HU run x 160 HU rise = 24.4 deg (Y=-384..-32, clear 256+ HU landing north!)
@@ -2797,6 +2816,7 @@ def build() -> VMFMap:
         door_width=96,
         door_height=120,
         roof_deck=True,
+        floor_mode="slab",
         label="cp2_relay_comms_wing",
     )
     m.add_prop("models/props_trainyard/handrail128.mdl", (1160, -960, 320), angles=(0, 180, 0), solid=0)
@@ -2868,9 +2888,9 @@ def build() -> VMFMap:
     # RED INITIAL SPAWN ("Relay North Garrison", >= 80 HU grid spacing!) — DISABLES ON CP 2 CAPTURE!
     m.add_box(
         (1152, 320, -192),
-        (1536, 768, 160),
+        (1536, 768, 128),
         material="CONCRETE/CONCRETEWALL009",
-        face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
+        face_materials={"top": "TOOLS/TOOLSNODRAW"},
         label="red_init_foundation",
     )
     red_init_room = _add_grid_spawn_room(
@@ -3034,7 +3054,7 @@ def build() -> VMFMap:
         face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
         label="z3_portal_staging_floor",
     )
-    m.add_box((-256, 320, -256), (448, 960, 160), material="NATURE/CLIFFFACE002A", label="ramp2b_deep_subbase")
+    m.add_box((-256, 320, -256), (352, 960, 160), material="NATURE/CLIFFFACE002A", label="ramp2b_deep_subbase")
     m.add_box((-256, 384, 160), (352, 960, 224), material="NATURE/CLIFFFACE002A", label="ramp2b_foundation")
     # Fill X=352..448, Y=320..960 solidly to match ridge_mid_tunnel (Z=-256..720 + clip)
     _add_glacier_mass(m, 352, 320, 448, 960, z_low=-256, z_mid=384, z_top=720, sky_top=SKY_Z, label="ridge_mid_tunnel_west_ext")
@@ -3050,9 +3070,9 @@ def build() -> VMFMap:
         material="CONCRETE/COMPUTERWALL005C",
         label="z3_approach_bulkhead",
     )
-    add_func_detail(m, [Brush.box((592, -32, 400), (688, 288, 424), material="METAL/IBEAM001B")])
+    add_func_detail(m, [Brush.box((592, -32, 399), (688, 288, 423), material="METAL/IBEAM001B")])
     m.add_box((592, -80, 480), (688, 336, SKY_Z), material="TOOLS/TOOLSPLAYERCLIP", label="clip_z3_approach")
-    m.add_prop("models/props_spytech/siren001.mdl", (674, 240, 408), angles=(0, 0, 0), solid=0)
+    m.add_prop("models/props_spytech/siren001.mdl", (674, 240, 432), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_2fort/blast_door_frame.mdl", (640, -24, 160), angles=(0, 0, 0), solid=0)
     # FIXED Zone 3 Approach Pickups (placed cleanly on flat Z=224 staging apron, 100% clear of portals & snowdrifts!)
     m.add_pickup("health_small", (208, 192, 224))
@@ -3151,8 +3171,8 @@ def build() -> VMFMap:
         ridge_axis="y", ridge_bias=0.35, wall_mat="COALMINES/RED_WALL3_MIDDLE", roof_mat="PL_BARNBLITZ/METALROOF_PANELS001",
         overhang=16, label="skyline_east_exhaust_roof",
     )
-    m.add_prop("models/props_2fort/chimney006.mdl", (2408, 960, 920), angles=(0, 0, 0), solid=0)
-    m.add_prop("models/props_2fort/chimney006.mdl", (2408, 1280, 920), angles=(0, 0, 0), solid=0)
+    m.add_prop("models/props_2fort/chimney006.mdl", (2372, 960, 950), angles=(0, 0, 0), solid=0)
+    m.add_prop("models/props_2fort/chimney006.mdl", (2372, 1280, 950), angles=(0, 0, 0), solid=0)
     m.add_box((2240, 768, 784), (2560, 1472, SKY_Z), material="TOOLS/TOOLSPLAYERCLIP", label="clip_tunnel_east_wing")
     m.add_light((2400, 1120, 624), color="252 222 188 680")
     m.add_light((2400, 920, 624), color="245 224 196 580")
@@ -3262,9 +3282,9 @@ def build() -> VMFMap:
     )
     m.add_box((1664, 512, 784), (2240, 768, SKY_Z), material="TOOLS/TOOLSPLAYERCLIP", label="clip_tunnel_cap_south")
     # Stepped Central Alpine Relay Station & Exposed Steel Radio Tower crowning the Conduit ridge (breaks pale white roof!)
-    m.add_box((192, 832, 720), (960, 1136, 912), material="PL_BARNBLITZ/WOODWALL_BROWNSLATS001", face_materials={"top": "PL_BARNBLITZ/METALROOF_PANELS001"}, label="skyline_central_relay_lodge")
+    m.add_box((192, 834, 722), (960, 1134, 912), material="PL_BARNBLITZ/WOODWALL_BROWNSLATS001", face_materials={"top": "PL_BARNBLITZ/METALROOF_PANELS001"}, label="skyline_central_relay_lodge")
     _add_asymmetric_roof(
-        m, 192, 832, 960, 1136, 912, 104,
+        m, 192, 834, 960, 1134, 912, 104,
         ridge_axis="x", ridge_bias=0.34, wall_mat="PL_BARNBLITZ/WOODWALL_BROWNSLATS001", roof_mat="PL_BARNBLITZ/METALROOF_PANELS001",
         overhang=20, label="skyline_central_relay_roof",
     )
@@ -3272,19 +3292,17 @@ def build() -> VMFMap:
     add_func_detail(
         m,
         [
-            Brush.box((1184, 928, 784), (1200, 944, 944), material="METAL/IBEAM001B"),
-            Brush.box((1296, 928, 784), (1312, 944, 944), material="METAL/IBEAM001B"),
-            Brush.box((1184, 1040, 784), (1200, 1056, 944), material="METAL/IBEAM001B"),
-            Brush.box((1296, 1040, 784), (1312, 1056, 944), material="METAL/IBEAM001B"),
-            Brush.box((1184, 928, 864), (1312, 1056, 880), material="METAL/IBEAM002"),
-            Brush.box((1184, 928, 928), (1312, 1056, 944), material="METAL/FLOORPLATE01"),
+            Brush.box((1184, 928, 785), (1200, 944, 943), material="METAL/IBEAM001B"),
+            Brush.box((1296, 928, 785), (1312, 944, 943), material="METAL/IBEAM001B"),
+            Brush.box((1184, 1040, 785), (1200, 1056, 943), material="METAL/IBEAM001B"),
+            Brush.box((1296, 1040, 785), (1312, 1056, 943), material="METAL/IBEAM001B"),
+            Brush.box((1201, 929, 864), (1295, 1055, 880), material="METAL/IBEAM002"),
+            Brush.box((1183, 927, 944), (1313, 1057, 956), material="METAL/FLOORPLATE01"),
         ],
     )
     m.add_prop("models/props_spytech/radar001.mdl", (1248, 992, 1102), angles=(0, 210, 0), solid=0)
     m.add_prop("models/props_rooftop/roof_dish001.mdl", (576, 929, 1014), angles=(0, 180, 0), solid=0)
     m.add_prop("models/props_rooftop/antenna01a.mdl", (832, 929, 1134), angles=(0, 45, 0), solid=0)
-    # Watertight TOOLSSKYBOX VIS curtain seated 100% FLUSH on the Y=1136..1168 ridge spine (ZERO gap!)
-    m.add_box((-256, 1136, 896), (2256, 1168, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_glacier_conduit_ridge")
 
     # ==================================================================
     # FIX #1: SHARED FLIPPING MID SPAWN ("Conduit Garrison", pl_upward single-visualizer pattern!)
@@ -3292,7 +3310,7 @@ def build() -> VMFMap:
     # - Stage 3 (CP 3): RED owns it (~900 HU RED walk vs ~2,519 HU BLU walk = 0.36x Valve ratio!)
     # - Stage 4 (CP 4): Flips to BLU (SetTeam 3 + RED evicted to red_spawn_finale -> ~1,472 RED / ~3,450 BLU = 0.43x!)
     # ==================================================================
-    m.add_box((1120, 1536, -256), (1536, 1920, 352), material="NATURE/CLIFFFACE002A", label="mid_conduit_foundation")
+    m.add_box((1120, 1536, -256), (1536, 1920, 320), material="NATURE/CLIFFFACE002A", face_materials={"top": "TOOLS/TOOLSNODRAW"}, label="mid_conduit_foundation")
     mid_conduit_room = _add_shared_mid_spawn(
         m,
         mins=(1152, 1568, 352),
@@ -3337,7 +3355,7 @@ def build() -> VMFMap:
         material="COALMINES/RED_WALL3_MIDDLE",
         label="tunnel_mid_bulkhead",
     )
-    add_func_detail(m, [Brush.box((1552, 792, 608), (1664, 1128, 632), material="METAL/IBEAM001B")])
+    add_func_detail(m, [Brush.box((1552, 792, 607), (1664, 1128, 631), material="METAL/IBEAM001B")])
 
     # Spytech Chicane Server Pillar (X=768..864, Y=944..1128, Z=352..704) — severs ALL >1,800-HU tunnel diagonal sightlines!
     # Clear of CP 3 track (Y=1216 -> 88 HU south of centerline, 56 HU clear of bomb cart!) and X=960 turn (96 HU east).
@@ -3367,7 +3385,7 @@ def build() -> VMFMap:
         label="tunnel_south_exit_portal",
     )
     _add_areaportal(m, (1824, 536, 352), (2144, 552, 608), label="ap_conduit_south_out")
-    add_func_detail(m, [Brush.box((1816, 496, 608), (2152, 592, 632), material="METAL/IBEAM001B")])
+    add_func_detail(m, [Brush.box((1816, 496, 607), (2152, 592, 631), material="METAL/IBEAM001B")])
     m.add_prop("models/props_forest/icicle_lrg_straight.mdl", (1984, 510, 608), angles=(0, 270, 0), solid=0)
 
     # Contestable Upper Maintenance Duct along Tunnel North Wall (Z=480 = +128 HU rise; 288 HU ramps = 24.0 deg <= 1:2!)
@@ -3399,15 +3417,15 @@ def build() -> VMFMap:
     # Rich func_detail Spytech server-room ceiling ribs, oblique glacial ice buttresses & cable trays!
     tunnel_detail: list[Brush] = []
     for rx in (192, 320, 448, 576, 704, 832, 960, 1088, 1216, 1536, 1664, 1792, 1920, 2048):
-        tunnel_detail.append(Brush.box((rx, 960, 672), (rx + 28, 1536, 704), material="METAL/IBEAM001B"))
-        tunnel_detail.append(Brush.box((rx + 4, 960, 656), (rx + 24, 1536, 672), material="METAL/IMETAL001"))
+        tunnel_detail.append(Brush.box((rx, 961, 672), (rx + 28, 1535, 702), material="METAL/IBEAM001B"))
+        tunnel_detail.append(Brush.box((rx + 4, 961, 656), (rx + 24, 1535, 671), material="METAL/IMETAL001"))
         # Diagonal chamfer haunches connecting steel ribs to north & south tunnel walls (clear of mid_conduit_spawn!)
         if not (1120 <= rx <= 1536):
             tunnel_detail.append(
                 make_prism_brush(
-                    [(rx, 1504), (rx + 28, 1504), (rx + 28, 1536), (rx, 1536)],
+                    [(rx, 1504), (rx + 28, 1504), (rx + 28, 1533), (rx, 1533)],
                     616,
-                    672,
+                    655,
                     side_mat="METAL/IBEAM002",
                     label=f"tunnel_haunch_n_{rx}",
                 )
@@ -3416,9 +3434,9 @@ def build() -> VMFMap:
     for rx in (320, 640, 832, 1664, 1984):
         tunnel_detail.append(
             make_prism_brush(
-                [(rx - 48, 1536), (rx + 48, 1536), (rx + 24, 1500), (rx - 24, 1500)],
-                352,
-                704,
+                [(rx - 48, 1534), (rx + 48, 1534), (rx + 24, 1500), (rx - 24, 1500)],
+                353,
+                701,
                 side_mat="NATURE/SNOWWALL002A",
                 label=f"tunnel_ice_rib_n_{rx}",
             )
@@ -3426,31 +3444,31 @@ def build() -> VMFMap:
     for rx in (1280, 1760, 1888):
         tunnel_detail.append(
             make_prism_brush(
-                [(rx - 48, 768), (rx + 48, 768), (rx + 24, 804), (rx - 24, 804)],
-                352,
-                704,
+                [(rx - 48, 769), (rx + 48, 769), (rx + 24, 804), (rx - 24, 804)],
+                353,
+                701,
                 side_mat="NATURE/SNOWWALL002A",
                 label=f"tunnel_ice_rib_s_{rx}",
             )
         )
     # Overhead cable-tray spines & Spytech wall paneling rails along the tunnel
-    tunnel_detail.append(Brush.box((0, 1200, 680), (1984, 1232, 704), material="CONCRETE/COMPUTERWALL004"))
-    tunnel_detail.append(Brush.box((1968, 576, 680), (2000, 1216, 704), material="CONCRETE/COMPUTERWALL004"))
+    tunnel_detail.append(Brush.box((1, 1200, 679), (1983, 1232, 700), material="CONCRETE/COMPUTERWALL004"))
+    tunnel_detail.append(Brush.box((1968, 577, 679), (2000, 1199, 700), material="CONCRETE/COMPUTERWALL004"))
     for sx in (448, 640, 800):
-        tunnel_detail.append(Brush.box((sx, 1376, 452), (sx + 16, 1536, 464), material="METAL/IBEAM002"))
-    # Overhead steel bracket suspending CP 3 'C' sign cleanly ABOVE standing riders (Z=624 -> bottom 561 > 548!)
-    tunnel_detail.append(Brush.box((696, 1208, 640), (712, 1224, 680), material="METAL/IBEAM001B"))
+        tunnel_detail.append(Brush.box((sx, 1377, 452), (sx + 16, 1535, 463), material="METAL/IBEAM002"))
+    # Overhead steel bracket suspending CP 3 'C' sign cleanly ABOVE standing riders (extends to Z=624 so sign is 0 HU flush!)
+    tunnel_detail.append(Brush.box((696, 1208, 624), (712, 1224, 678), material="METAL/IBEAM001B"))
     # Timber & steel snow-shed exterior trim, parapet copings, balcony joists & octagonal dome ribs
     for bx in range(-2880, -1344, 256):
-        tunnel_detail.append(Brush.box((bx, -2624, -24), (bx + 24, -2560, -8), material="WOOD/WOOD_BEAM03"))
+        tunnel_detail.append(Brush.box((bx, -2623, -23), (bx + 24, -2561, -8), material="WOOD/WOOD_BEAM03"))
     for bx in range(-192, 1472, 256):
-        tunnel_detail.append(Brush.box((bx, -2624, 112), (bx + 24, -2560, 128), material="WOOD/WOOD_BEAM03"))
-    # Under-balcony steel ceiling joists beneath Expanded South Reactor Balcony (Z=388..400)
+        tunnel_detail.append(Brush.box((bx, -2623, 113), (bx + 24, -2561, 128), material="WOOD/WOOD_BEAM03"))
+    # Under-balcony steel ceiling joists beneath Expanded South Reactor Balcony (Z=388..399)
     for jx in range(1728, 2496, 128):
-        tunnel_detail.append(Brush.box((jx, -2560, 388), (jx + 16, -1536, 400), material="METAL/IBEAM002"))
-    # Overhead Spytech Blast Overpass underside bracing joists (Z=456..464 -> 200 HU floor-to-joist clearance!)
+        tunnel_detail.append(Brush.box((jx, -2559, 388), (jx + 16, -1537, 399), material="METAL/IBEAM002"))
+    # Overhead Spytech Blast Overpass underside bracing joists (Z=456..463 -> 200 HU floor-to-joist clearance!)
     for jx in range(2176, 2496, 96):
-        tunnel_detail.append(Brush.box((jx, -416, 456), (jx + 12, -288, 464), material="METAL/IBEAM002"))
+        tunnel_detail.append(Brush.box((jx, -415, 456), (jx + 12, -289, 463), material="METAL/IBEAM002"))
     # Octagonal dome skylight ring frames centered above the Geothermal Core (raised to Z=768..824 for taller Turbine Hall!)
     for i in range(8):
         a0 = math.radians(22.5 + i * 45.0)
@@ -3463,33 +3481,32 @@ def build() -> VMFMap:
         tunnel_detail.append(make_prism_brush([p0, p1, p2, p3], 768, 824, side_mat="METAL/IBEAM001B", label=f"dome_oct_ring_{i}"))
     # Side stringer rails on pedestrian ramps (purely visual trim along ramp outer edges, clear of walking width!)
     for ry0, ry1, rx, rz0, rz1 in (
-        (-1664, -1344, 412, 160, 304),
-        (-1536, -1184, 1794, 256, 416),
-        (-1536, -1184, 2236, 256, 416),
-        (-384, -32, 1020, 160, 320),
-        (-224, 128, 1826, 256, 416),
-        (128, 480, 2524, 256, 416),
+        (-1664, -1344, 411, 160, 304),
+        (-1536, -1184, 1796, 256, 416),
+        (-1536, -1184, 2235, 256, 416),
+        (-384, -32, 1019, 160, 320),
+        (-224, 128, 1828, 256, 416),
+        (128, 480, 2523, 256, 416),
     ):
         for s_i in range(8):
             fy0 = ry0 + (ry1 - ry0) * (s_i / 8.0)
             fy1 = ry0 + (ry1 - ry0) * ((s_i + 1) / 8.0)
             fz = rz0 + (rz1 - rz0) * ((s_i + 0.5) / 8.0)
-            tunnel_detail.append(Brush.box((rx - 4, fy0, fz), (rx + 4, fy1, fz + 24), material="METAL/IBEAM002"))
+            tunnel_detail.append(Brush.box((rx - 3, fy0 + 0.5, fz), (rx + 3, fy1 - 0.5, fz + 24), material="METAL/IBEAM002"))
     # Architectural timber snow-fence posts & horizontal rails crowning the South Vista Retaining Parapets
     for fx in range(-2944, -1280, 128):
-        tunnel_detail.append(Brush.box((fx, -2600, -24), (fx + 10, -2590, 28), material="WOOD/WOOD_BEAM03"))
-        tunnel_detail.append(Brush.box((fx, -2598, 2), (fx + 128, -2592, 10), material="WOOD/WOOD_BEAM03"))
-        tunnel_detail.append(Brush.box((fx, -2598, 18), (fx + 128, -2592, 26), material="WOOD/WOOD_BEAM03"))
+        tunnel_detail.append(Brush.box((fx, -2600, -23), (fx + 10, -2590, 28), material="WOOD/WOOD_BEAM03"))
+        tunnel_detail.append(Brush.box((fx + 10, -2598, 2), (fx + 128, -2592, 10), material="WOOD/WOOD_BEAM03"))
+        tunnel_detail.append(Brush.box((fx + 10, -2598, 18), (fx + 128, -2592, 26), material="WOOD/WOOD_BEAM03"))
     for fx in range(-192, 1408, 128):
-        tunnel_detail.append(Brush.box((fx, -2600, 112), (fx + 10, -2590, 164), material="WOOD/WOOD_BEAM03"))
-        tunnel_detail.append(Brush.box((fx, -2598, 138), (fx + 128, -2592, 146), material="WOOD/WOOD_BEAM03"))
-        tunnel_detail.append(Brush.box((fx, -2598, 154), (fx + 128, -2592, 162), material="WOOD/WOOD_BEAM03"))
-    # Spytech vertical wall pilasters & baseboard trim lining the Glacier Conduit & Reactor Dome walls (skipping mid_conduit_spawn!)
-    for px in range(128, 2176, 192):
-        if not (1120 <= px <= 1536):
-            tunnel_detail.append(Brush.box((px, 1524, 352), (px + 16, 1536, 672), material="METAL/IBEAM001B"))
-    for py in range(-1408, 128, 192):
-        tunnel_detail.append(Brush.box((1664, py, 256), (1680, py + 16, 704), material="METAL/IBEAM001B"))
+        tunnel_detail.append(Brush.box((fx, -2600, 113), (fx + 10, -2590, 164), material="WOOD/WOOD_BEAM03"))
+        tunnel_detail.append(Brush.box((fx + 10, -2598, 138), (fx + 128, -2592, 146), material="WOOD/WOOD_BEAM03"))
+        tunnel_detail.append(Brush.box((fx + 10, -2598, 154), (fx + 128, -2592, 162), material="WOOD/WOOD_BEAM03"))
+    # Spytech vertical wall pilasters & baseboard trim lining the Glacier Conduit & Reactor Dome walls (clear of ice ribs & shield house!)
+    for px in (144, 392, 528, 704, 912, 1040, 1584, 1744, 1872, 2112):
+        tunnel_detail.append(Brush.box((px, 1524, 353), (px + 16, 1535, 614), material="METAL/IBEAM001B"))
+    for py in (-1408, -1216, -1024, -640, -160, 0):
+        tunnel_detail.append(Brush.box((1665, py, 257), (1680, py + 16, 703), material="METAL/IBEAM001B"))
     add_func_detail(m, tunnel_detail)
 
     # Rich Spytech Tunnel Props (ALL gameplay-height cabinets/consoles/carts use solid=6 — zero fake cover!)
@@ -3498,7 +3515,7 @@ def build() -> VMFMap:
     for cx, cmdl in (
         (448, "models/props_spytech/computer_wall.mdl"),
         (512, "models/props_spytech/computer_wall02.mdl"),
-        (640, "models/props_mining/computer_industrial01.mdl"),
+        (576, "models/props_mining/computer_industrial01.mdl"),
         (704, "models/props_mining/computer_industrial02.mdl"),
         (768, "models/props_mining/computer_industrial03.mdl"),
     ):
@@ -3598,12 +3615,41 @@ def build() -> VMFMap:
         face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
         label="reactor_floor_west_strip",
     )
+    # Split reactor_floor_east_of_pit cleanly around red_spawn_finale_floor (2528..2912, -2208..-1632, Z=224..256) -> ZERO Z-fighting!
     m.add_box(
-        (2432, -2560, -192),
+        (2432, -1632, -192),
         (2944, -1152, 256),
         material="CONCRETE/CONCRETEWALL009",
         face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
-        label="reactor_floor_east_of_pit",
+        label="reactor_floor_east_of_pit_n",
+    )
+    m.add_box(
+        (2432, -2560, -192),
+        (2528, -1632, 256),
+        material="CONCRETE/CONCRETEWALL009",
+        face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
+        label="reactor_floor_east_of_pit_w",
+    )
+    m.add_box(
+        (2528, -2560, -192),
+        (2944, -2208, 256),
+        material="CONCRETE/CONCRETEWALL009",
+        face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
+        label="reactor_floor_east_of_pit_s",
+    )
+    m.add_box(
+        (2912, -2208, -192),
+        (2944, -1632, 256),
+        material="CONCRETE/CONCRETEWALL009",
+        face_materials={"top": "CONCRETE/CONCRETEFLOOR003"},
+        label="reactor_floor_east_of_pit_e",
+    )
+    m.add_box(
+        (2528, -2208, -192),
+        (2912, -1632, 224),
+        material="CONCRETE/CONCRETEWALL009",
+        face_materials={"top": "TOOLS/TOOLSNODRAW"},
+        label="reactor_floor_east_of_pit_sub",
     )
     m.add_box(
         (2160, -1920, -192),
@@ -3705,7 +3751,7 @@ def build() -> VMFMap:
     m.vmf.add_world_brush(
         make_prism_brush(
             _make_oct_poly(1984, -1384, 56),
-            264,
+            196,
             528,
             side_mat="TOOLS/TOOLSPLAYERCLIP",
             top_mat="TOOLS/TOOLSPLAYERCLIP",
@@ -3730,8 +3776,8 @@ def build() -> VMFMap:
     add_func_detail(
         m,
         [
-            Brush.box((1776, -1536, 256), (2192, -1504, 272), material="SIGNS/HAZARD_YELLOW001"),
-            Brush.box((2160, -1504, 256), (2192, -1232, 272), material="SIGNS/HAZARD_YELLOW001"),
+            Brush.box((1792, -1536, 256), (2192, -1504, 272), material="SIGNS/HAZARD_YELLOW001"),
+            Brush.box((2160, -1440, 256), (2192, -1232, 272), material="SIGNS/HAZARD_YELLOW001"),
             # Pipe gallery manifold header spanning between the twin steam vent stacks above the pressure core
             Brush.box((1856, -1496, 560), (2112, -1448, 608), material="CONCRETE/COMPUTERWALL005C"),
             Brush.box((1856, -1488, 540), (2112, -1456, 560), material="METAL/IBEAM002"),
@@ -3739,7 +3785,7 @@ def build() -> VMFMap:
             Brush.box((1808, -1488, 688), (2944, -1456, 720), material="COALMINES/RED_WALL3_MIDDLE"),
             Brush.box((1664, -1488, 688), (1808, -1456, 720), material="COALMINES/RED_WALL3_MIDDLE"),
             Brush.box((2464, -1456, 688), (2496, -352, 720), material="METAL/WALL026"),
-            Brush.box((1680, -1456, 688), (1712, -352, 720), material="METAL/WALL026"),
+            Brush.box((1714, -1456, 688), (1746, -352, 720), material="METAL/WALL026"),
             # Glowing vertical cyan reactor core energy bars (north + east faces lit for dramatic 3/4 Turbine Hall reveal!)
             Brush.box((1950, -1356, 176), (1966, -1340, 444), material="METAL/IBEAM001B", face_materials={"north": "LIGHTS/BLUE002", "east": "LIGHTS/BLUE002"}),
             Brush.box((2002, -1356, 176), (2018, -1340, 444), material="METAL/IBEAM001B", face_materials={"north": "LIGHTS/BLUE002", "east": "LIGHTS/BLUE002"}),
@@ -3773,12 +3819,12 @@ def build() -> VMFMap:
     m.add_box((1808, -1232, 528), (2160, -1184, 832), material="TOOLS/TOOLSPLAYERCLIP", label="clip_reactor_bulkhead")
     # CP 4 RED Cart Sign mounted boldly on upper Reactor Bulkhead fascia above viewport (clear of shutters & curbs, >=78% visible!)
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (1984, -1180, 504), angles=(0, 90, 0), solid=0, skin=3)
-    # Recessed Geothermal Rotor Plinth + DYNAMIC `powerhouse_turbine.mdl` at Y=-1384 (135 HU CLEAR of CP 4 track stop at Y=-1088!)
+    # Recessed Geothermal Rotor Plinth (top Z=196) + DYNAMIC `powerhouse_turbine.mdl` seated cleanly at Z=196!
     m.vmf.add_world_brush(
         make_prism_brush(
             _make_oct_poly(1984, -1384, 52),
             64,
-            264,
+            196,
             side_mat="METAL/IBEAM001B",
             top_mat="METAL/FLOORPLATE01",
             label="geothermal_reactor_column",
@@ -3878,7 +3924,7 @@ def build() -> VMFMap:
             )
         )
 
-    # BESPOKE GEOTHERMAL MELTDOWN CLIMAX SEQUENCE (Kinetic shutters + louvers + synchronized 0.0-0.10s effects, ALL in OPEN AIR!)
+    # BESPOKE GEOTHERMAL MELTDOWN CLIMAX SEQUENCE (Kinetic shutters + louvers + multi-stage explosions + surging cyan-to-white beam + erupting steam + layered shakes!)
     meltdown = Entity(
         classname="logic_relay",
         properties={"targetname": "pl_geothermal_meltdown", "origin": "1984 -1312 464", "StartDisabled": "0"},
@@ -3888,10 +3934,26 @@ def build() -> VMFMap:
     meltdown.add_connection("OnTrigger", "geothermal_louver_w", "Open", delay=0.02, refire=1)
     meltdown.add_connection("OnTrigger", "geothermal_louver_e", "Open", delay=0.02, refire=1)
     meltdown.add_connection("OnTrigger", "sfx_geothermal_klaxon", "PlaySound", delay=0.0, refire=1)
+    meltdown.add_connection("OnTrigger", "sfx_geothermal_alarm_2", "PlaySound", delay=0.0, refire=1)
     meltdown.add_connection("OnTrigger", "geothermal_shake", "StartShake", delay=0.0, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_core_beam_cyan", "TurnOn", delay=0.0, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_core_spot", "LightOn", delay=0.0, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_spark_w", "StartSpark", delay=0.0, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_spark_e", "StartSpark", delay=0.0, refire=1)
     meltdown.add_connection("OnTrigger", "geothermal_surge_light", "TurnOn", delay=0.05, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_steam_w", "TurnOn", delay=0.05, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_steam_e", "TurnOn", delay=0.05, refire=1)
     meltdown.add_connection("OnTrigger", "sfx_geothermal_boom", "PlaySound", delay=0.10, refire=1)
     meltdown.add_connection("OnTrigger", "geothermal_explosion", "Explode", delay=0.10, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_steam_core_w", "TurnOn", delay=0.15, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_steam_core_e", "TurnOn", delay=0.15, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_core_flash", "ShowSprite", delay=0.40, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_core_beam_cyan", "Color", "255 255 255", delay=0.45, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_shake_peak", "StartShake", delay=0.45, refire=1)
+    meltdown.add_connection("OnTrigger", "sfx_geothermal_boom_2", "PlaySound", delay=0.45, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_explosion_2", "Explode", delay=0.45, refire=1)
+    meltdown.add_connection("OnTrigger", "sfx_geothermal_boom_3", "PlaySound", delay=0.85, refire=1)
+    meltdown.add_connection("OnTrigger", "geothermal_explosion_3", "Explode", delay=0.85, refire=1)
     m.vmf.add_entity(meltdown)
     _add_ambient(
         m,
@@ -3904,9 +3966,36 @@ def build() -> VMFMap:
     )
     _add_ambient(
         m,
+        (1984, -1248, 464),
+        "mvm/mvm_cpoint_klaxon.wav",
+        targetname="sfx_geothermal_alarm_2",
+        health=10,
+        radius=3600,
+        spawnflags=49,
+    )
+    _add_ambient(
+        m,
         (1984, -1312, 384),
         "ambient/explosions/citadel_end_explosion1.wav",
         targetname="sfx_geothermal_boom",
+        health=10,
+        radius=3600,
+        spawnflags=49,
+    )
+    _add_ambient(
+        m,
+        (1984, -1384, 464),
+        "mvm/mvm_tank_explode.wav",
+        targetname="sfx_geothermal_boom_2",
+        health=10,
+        radius=3600,
+        spawnflags=49,
+    )
+    _add_ambient(
+        m,
+        (1984, -1248, 320),
+        "weapons/explode1.wav",
+        targetname="sfx_geothermal_boom_3",
         health=10,
         radius=3600,
         spawnflags=49,
@@ -3926,12 +4015,135 @@ def build() -> VMFMap:
     )
     m.vmf.add_entity(
         Entity(
-            classname="env_explosion",
+            classname="env_shake",
             properties={
-                "targetname": "geothermal_explosion",
-                "origin": "1984 -1312 368",
-                "iMagnitude": "200",
-                "spawnflags": "1",
+                "targetname": "geothermal_shake_peak",
+                "origin": "1984 -1384 448",
+                "amplitude": "16",
+                "radius": "3600",
+                "duration": "2.5",
+                "frequency": "60",
+            },
+        )
+    )
+    for ename, eorg, emag in (
+        ("geothermal_explosion", "1984 -1312 368", "220"),
+        ("geothermal_explosion_2", "1984 -1384 464", "260"),
+        ("geothermal_explosion_3", "1984 -1248 320", "300"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="env_explosion",
+                properties={
+                    "targetname": ename,
+                    "origin": eorg,
+                    "iMagnitude": emag,
+                    "spawnflags": "1",
+                },
+            )
+        )
+    for stname, storg, stang, stlen, stcol in (
+        ("geothermal_steam_w", "1824 -1472 688", "-90 0 0", "280", "200 245 255"),
+        ("geothermal_steam_e", "2144 -1472 688", "-90 0 0", "280", "200 245 255"),
+        ("geothermal_steam_core_w", "1912 -1312 340", "-35 90 0", "220", "255 220 175"),
+        ("geothermal_steam_core_e", "2056 -1312 340", "-35 90 0", "220", "255 220 175"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="env_steam",
+                properties={
+                    "targetname": stname,
+                    "origin": storg,
+                    "angles": stang,
+                    "InitialState": "0",
+                    "Type": "0",
+                    "SpreadSpeed": "32",
+                    "Speed": "240",
+                    "StartSize": "18",
+                    "EndSize": "68",
+                    "Rate": "38",
+                    "JetLength": stlen,
+                    "rendercolor": stcol,
+                    "renderamt": "220",
+                },
+            )
+        )
+    for spk_name, spk_org in (
+        ("geothermal_spark_w", "1912 -1208 416"),
+        ("geothermal_spark_e", "2056 -1208 416"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="env_spark",
+                properties={
+                    "targetname": spk_name,
+                    "origin": spk_org,
+                    "Magnitude": "6",
+                    "TrailLength": "3",
+                    "MaxDelay": "0.25",
+                    "spawnflags": "128",
+                },
+            )
+        )
+    m.vmf.add_entity(
+        Entity(
+            classname="info_target",
+            properties={"targetname": "geothermal_beam_bot", "origin": "1984 -1384 196"},
+        )
+    )
+    m.vmf.add_entity(
+        Entity(
+            classname="info_target",
+            properties={"targetname": "geothermal_beam_top", "origin": "1984 -1384 784"},
+        )
+    )
+    m.vmf.add_entity(
+        Entity(
+            classname="env_beam",
+            properties={
+                "targetname": "geothermal_core_beam_cyan",
+                "origin": "1984 -1384 480",
+                "LightningStart": "geothermal_beam_bot",
+                "LightningEnd": "geothermal_beam_top",
+                "texture": "sprites/laserbeam.vmt",
+                "rendercolor": "80 235 255",
+                "renderamt": "255",
+                "BoltWidth": "18",
+                "NoiseAmplitude": "10",
+                "life": "0",
+                "spawnflags": "0",
+            },
+        )
+    )
+    m.vmf.add_entity(
+        Entity(
+            classname="point_spotlight",
+            properties={
+                "targetname": "geothermal_core_spot",
+                "origin": "1984 -1384 240",
+                "angles": "-90 0 0",
+                "rendercolor": "160 245 255",
+                "spotlightlength": "640",
+                "spotlightwidth": "96",
+                "HDRColorScale": "1.0",
+                "spawnflags": "2",
+            },
+        )
+    )
+    m.vmf.add_entity(
+        Entity(
+            classname="env_sprite",
+            properties={
+                "targetname": "geothermal_core_flash",
+                "origin": "1984 -1352 352",
+                "model": "sprites/glow01.vmt",
+                "rendermode": "9",
+                "renderamt": "255",
+                "rendercolor": "220 250 255",
+                "scale": "3.2",
+                "GlowProxySize": "12",
+                "HDRColorScale": "1.0",
+                "spawnflags": "0",
             },
         )
     )
@@ -3947,7 +4159,7 @@ def build() -> VMFMap:
         )
     )
 
-    # --- REACTOR SHIELD HOUSE, EAST WING & LOOP 8 WATERTIGHT TURBINE HALL NORTH PARTITION (Y=-352..-320, 5 AREAPORTALS!) ---
+    # --- REACTOR SHIELD HOUSE, EAST WING & TURBINE HALL NORTH PARTITION (Y=-352..-320, outdoor areaportals removed!) ---
     _add_walkable_building(
         m,
         1664,
@@ -3966,14 +4178,13 @@ def build() -> VMFMap:
         label="z4_reactor_shield_house",
     )
     m.add_box(
-        (1808, -352, 256),
+        (1808, -352, 258),
         (2032, -320, 400),
         material="CONCRETE/COMPUTERWALL005C",
         label="z4_shield_interior_blast_baffle",
     )
-    # Opening 1 (Shield House ground pass-through): X=1680..1808, Z=256..384 + lintel 384..400 + leak-free areaportal!
+    # Opening 1 (Shield House ground pass-through): X=1680..1808, Z=256..384 + lintel 384..400
     m.add_box((1680, -352, 384), (1808, -320, 400), material="CONCRETE/COMPUTERWALL005C", label="z4_hall_part_west_gnd_top")
-    _add_areaportal(m, (1680, -344, 256), (1808, -328, 384), label="ap_z4_hall_west_gnd")
     # Pier sealing gap between Shield House east wall (2048) and Overhead Bridge (2064)
     m.add_box((2048, -352, 256), (2064, -320, 416), material="METAL/IBEAM001B", label="z4_hall_part_mid_pier")
     m.add_ramp(
@@ -3999,12 +4210,10 @@ def build() -> VMFMap:
         label="z4_overhead_spytech_bridge",
     )
     # Opening 2 (West Catwalk upper portal: X=1680..1824, Z=416..576) + Opening 3 (Main Cart Archway: X=2064..2496, Z=256..464)!
-    m.add_box((1632, -352, 256), (1664, -320, 832), material="COALMINES/RED_WALL3_MIDDLE", label="z4_hall_part_outer_w")
+    m.add_box((1632, -352, 528), (1664, -320, 832), material="COALMINES/RED_WALL3_MIDDLE", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label="z4_hall_part_outer_w")
     m.add_box((1664, -352, 416), (1680, -320, 832), material="COALMINES/RED_WALL3_MIDDLE", label="z4_hall_part_west_hi_l")
     m.add_box((1680, -352, 576), (1824, -320, 832), material="COALMINES/RED_WALL3_MIDDLE", label="z4_hall_part_west_hi_top")
-    _add_areaportal(m, (1680, -344, 416), (1824, -328, 576), label="ap_z4_hall_west_hi")
     m.add_box((1824, -352, 640), (2496, -320, 832), material="COALMINES/RED_WALL3_MIDDLE", label="z4_hall_part_center_top")
-    _add_areaportal(m, (2064, -344, 256), (2496, -328, 464), label="ap_z4_hall_main")
     m.add_box((1824, -416, 640), (2496, -288, 832), material="TOOLS/TOOLSPLAYERCLIP", label="clip_z4_overhead_gallery")
     # Walkable West Reactor Observation Catwalk (X=1664..1808, Y=-1184..-512, Z=416 -> +96k HU^2 continuous west high-ground!)
     m.add_box(
@@ -4049,16 +4258,15 @@ def build() -> VMFMap:
     )
     # Opening 4 (East Wing ground pass-through: X=2640..2800, Z=256..392) & Opening 5 (East Balcony upper archway: X=2592..2848, Z=416..576)!
     m.add_wall_with_opening(
-        (2512, -352, 256),
+        (2512, -352, 258),
         (2928, -320, 400),
         axis="x",
         opening_center=2720,
         opening_width=160,
-        opening_height=136,
+        opening_height=134,
         material="BRICK/WALL028",
         label="z4_hall_part_east_gnd",
     )
-    _add_areaportal(m, (2640, -344, 256), (2800, -328, 392), label="ap_z4_hall_east_gnd")
     m.add_wall_with_opening(
         (2496, -352, 416),
         (2944, -320, 832),
@@ -4069,8 +4277,7 @@ def build() -> VMFMap:
         material="BRICK/WALL028",
         label="z4_hall_part_east_hi",
     )
-    _add_areaportal(m, (2592, -344, 416), (2848, -328, 576), label="ap_z4_hall_east_hi")
-    m.add_box((2944, -352, 256), (2976, -320, 832), material="BRICK/WALL028", label="z4_hall_part_outer_e")
+    m.add_box((2944, -352, 528), (2976, -320, 832), material="BRICK/WALL028", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label="z4_hall_part_outer_e")
     # 352 HU run x 160 HU rise = 24.4 deg! Ascending -Y cleanly onto East Wing Z=416 balcony (Y=128..480)
     m.add_ramp(
         (2528, 128, 256),
@@ -4163,10 +4370,10 @@ def build() -> VMFMap:
     m.add_prop("models/props_gameplay/sign_gameplay01_witharrow_l.mdl", (2530, -1280, 352), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_gameplay/uniform_locker.mdl", (2856, -1728, 256), angles=(0, 180, 0), solid=6)
 
-    # EXPANDED SOUTH REACTOR OBSERVATION BALCONY (Z=416, Y=-2560..-1536 -> +220k HU^2 extra elevated deck + +327k HU^2 Under-Gallery!)
+    # EXPANDED SOUTH REACTOR OBSERVATION BALCONY (Z=416, Y=-2560..-1536 -> meets red_garrison_hall_roof flush at X=2496!)
     m.add_box(
         (1664, -2560, 400),
-        (2528, -1536, 416),
+        (2496, -1536, 416),
         material="METAL/IBEAM001B",
         face_materials={"top": "METAL/FLOORPLATE01"},
         label="red_reactor_south_balcony_deck",
@@ -4219,8 +4426,8 @@ def build() -> VMFMap:
     # LOOP 8 PRESCRIPTION #3 & #6: TALLER, GRANDER ENCLOSED GEOTHERMAL TURBINE HALL (Z=832..896 VAULTED MONITOR ROOF!)
     # Seals the entire Geothermal Finale into its own dedicated compiled area (slashing PVS & largest-area cluster share!)
     # while framing soaring vaulted trusses, clerestory monitor lighting, exposed circulation pipes & asymmetric industrial rooflines!
-    m.add_box((1632, -2560, 528), (1664, -352, 832), material="COALMINES/RED_WALL3_MIDDLE", label="z4_hall_wall_west")
-    m.add_box((2944, -2560, 528), (2976, -352, 832), material="BRICK/WALL028", label="z4_hall_wall_east")
+    m.add_box((1632, -2560, 528), (1664, -352, 832), material="COALMINES/RED_WALL3_MIDDLE", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label="z4_hall_wall_west")
+    m.add_box((2944, -2560, 528), (2976, -352, 832), material="BRICK/WALL028", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label="z4_hall_wall_east")
     # Side aisle roofs (Z=832..864) + raised central monitor lantern (X=1856..2496, Z=832..928) + asymmetric exterior gable!
     m.add_box(
         (1632, -2624, 832),
@@ -4435,7 +4642,7 @@ def build() -> VMFMap:
         ("OVERLAYS/SNOW_PATCH", (-1536, -1824, 0), 80, 80),
         ("OVERLAYS/SNOW_PATCH", (-1344, -1344, 0), 80, 80),
         ("OVERLAYS/FLOOR_STAIN001", (-2624, -2048, 2), 64, 64),
-        ("OVERLAYS/FLOOR_STAIN002", (-2144, -1760, 2), 64, 64),
+        ("OVERLAYS/FLOOR_STAIN002", (-2144, -1760, 4), 64, 64),
         ("OVERLAYS/GASOLINE01", (-2240, -2128, 2), 56, 56),
         ("OVERLAYS/DRAIN001", (-2400, -1900, 2), 28, 28),
         ("OVERLAYS/DRAIN001", (-1600, -1900, 0), 28, 28),
@@ -4465,7 +4672,7 @@ def build() -> VMFMap:
         ("OVERLAYS/SNOW_FOOTSTEPS", (1456, -1728, 64), 48, 64),
         ("OVERLAYS/SNOW_FOOTSTEPS", (1456, -1152, 64), 48, 64),
         ("OVERLAYS/SNOW_PATCH", (1456, -768, 64), 64, 64),
-        ("OVERLAYS/FLOOR_STAIN001", (704, -1536, 160), 64, 64),
+        ("OVERLAYS/FLOOR_STAIN001", (704, -1536, 162), 64, 64),
         ("OVERLAYS/FLOOR_STAIN002", (704, -1408, 304), 56, 56),
         ("SIGNS/CAPTURE_ZONE", (848, -640, 160), 72, 72),
         ("OVERLAYS/CONCRETE_TRACK_OVERLAY001", (816, -832, 160), 48, 80),
@@ -4511,7 +4718,7 @@ def build() -> VMFMap:
         ("SIGNS/HAZARD_RED001", (1984, -992, 256), 72, 24),
         ("OVERLAYS/FLOOR_STAIN001", (1856, -704, 256), 64, 64),
         ("OVERLAYS/FLOOR_STAIN002", (2368, -768, 256), 64, 64),
-        ("OVERLAYS/FLOOR_STAIN003", (2656, -256, 256), 64, 64),
+        ("OVERLAYS/FLOOR_STAIN003", (2656, -256, 258), 64, 64),
         ("OVERLAYS/DRAIN001", (1760, -960, 256), 28, 28),
         ("OVERLAYS/DRAIN001", (2304, -1088, 256), 28, 28),
         ("OVERLAYS/GASOLINE01", (2368, -128, 256), 56, 56),
@@ -4532,16 +4739,16 @@ def build() -> VMFMap:
         ("SIGNS/BLUFREIGHT", (-2688, -1892, 128), (0, 1, 0), (0, 0, 1), (1, 0, 0), 44, 28),
         ("SIGNS/ARROW_RT_BLUE", (-1984, -2176, 128), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 32, 24),
         ("SIGNS/CAPTURE_BLUE", (-256, -1376, 288), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 36, 36),
-        ("SIGNS/BATTLEMENTS_BLUE", (-256, -960, 288), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 48, 28),
+        ("SIGNS/BATTLEMENTS_BLUE", (-256, -936, 288), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 36, 22),
         ("SIGNS/ARROW_RT_BLUE", (432, -368, 256), (0, 1, 0), (0, 0, 1), (1, 0, 0), 32, 24),
         ("SIGNS/BLU_WAREHOUSE", (432, -656, 256), (0, 1, 0), (0, 0, 1), (1, 0, 0), 40, 28),
-        ("SIGNS/HAZARD_BLUE001", (672, 128, 440), (0, 1, 0), (0, 0, 1), (1, 0, 0), 48, 24),
+        ("SIGNS/HAZARD_BLUE001", (672, 128, 452), (0, 1, 0), (0, 0, 1), (1, 0, 0), 48, 20),
         ("SIGNS/BOMB_CART_BLUE", (672, 296, 256), (0, 1, 0), (0, 0, 1), (1, 0, 0), 22, 22),
         ("SIGNS/ARROW_LT_BLUE", (1024, -448, 240), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 32, 24),
         ("SIGNS/HAZARD_YELLOW001_STRIP", (1568, 1248, 448), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 48, 16),
         ("SIGNS/ARROW_RT_BLUE", (1568, 1184, 448), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 32, 24),
         ("SIGNS/ARROW_LT_RED", (1648, 1184, 448), (0, 1, 0), (0, 0, 1), (1, 0, 0), 32, 24),
-        ("SIGNS/BATTLEMENTS_RED", (2048, -272, 336), (0, 1, 0), (0, 0, 1), (1, 0, 0), 48, 28),
+        ("SIGNS/BATTLEMENTS_RED", (2048, -440, 336), (0, 1, 0), (0, 0, 1), (1, 0, 0), 40, 24),
         ("SIGNS/BOMB_CART_RED", (2496, -128, 352), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 40, 40),
         ("SIGNS/CAPTURE_RED", (2496, -640, 352), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 40, 40),
         ("SIGNS/ARROW_LT_RED", (2496, -1152, 352), (0, 1, 0), (0, 0, 1), (-1, 0, 0), 32, 24),
@@ -4550,25 +4757,25 @@ def build() -> VMFMap:
         ("PL_BARNBLITZ/SIGN_LOCKER_ROOM001", (2560, -1792, 352), (0, 1, 0), (0, 0, 1), (1, 0, 0), 36, 24),
         # +Y / -Y facing walls (normal=(0,+/-1,0), basis_u=(1,0,0), basis_v=(0,0,1))
         ("SIGNS/ARROW_RT_BLUE", (-2112, -1824, 96), (1, 0, 0), (0, 0, 1), (0, -1, 0), 32, 24),
-        ("SIGNS/ARROW_LT_BLUE", (32, -896, 268), (1, 0, 0), (0, 0, 1), (0, -1, 0), 24, 18),
-        ("SIGNS/ARROW_RT_RED", (1320, -1024, 240), (1, 0, 0), (0, 0, 1), (0, -1, 0), 20, 16),
-        ("SIGNS/CAPTURE_RED", (1216, 320, 264), (1, 0, 0), (0, 0, 1), (0, -1, 0), 36, 36),
-        ("SIGNS/BATTLEMENTS_RED", (1472, 320, 264), (1, 0, 0), (0, 0, 1), (0, -1, 0), 48, 28),
+        ("SIGNS/ARROW_LT_BLUE", (24, -896, 268), (1, 0, 0), (0, 0, 1), (0, -1, 0), 22, 16),
+        ("SIGNS/ARROW_RT_RED", (1314, -1024, 240), (1, 0, 0), (0, 0, 1), (0, -1, 0), 16, 14),
+        ("SIGNS/CAPTURE_RED", (1200, 320, 264), (1, 0, 0), (0, 0, 1), (0, -1, 0), 36, 36),
+        ("SIGNS/BATTLEMENTS_RED", (1488, 320, 264), (1, 0, 0), (0, 0, 1), (0, -1, 0), 40, 24),
         ("SIGNS/HAZARD_YELLOW001_STRIP", (0, 320, 480), (1, 0, 0), (0, 0, 1), (0, -1, 0), 96, 16),
         ("SIGNS/BOMB_CART_BLUE", (-176, 320, 336), (1, 0, 0), (0, 0, 1), (0, -1, 0), 40, 40),
-        ("SIGNS/HAZARD_YELLOW001_STRIP", (1984, 512, 624), (1, 0, 0), (0, 0, 1), (0, -1, 0), 96, 16),
+        ("SIGNS/HAZARD_YELLOW001_STRIP", (1984, 512, 664), (1, 0, 0), (0, 0, 1), (0, -1, 0), 96, 16),
         ("SIGNS/CAPTURE_RED", (1744, 512, 464), (1, 0, 0), (0, 0, 1), (0, -1, 0), 40, 40),
-        ("SIGNS/BOMB_CART_RED", (2176, 512, 464), (1, 0, 0), (0, 0, 1), (0, -1, 0), 40, 40),
+        ("SIGNS/BOMB_CART_RED", (2192, 512, 464), (1, 0, 0), (0, 0, 1), (0, -1, 0), 36, 36),
         ("SIGNS/HAZARD_RED001", (1984, -312, 528), (1, 0, 0), (0, 0, 1), (0, 1, 0), 64, 24),
         ("SIGNS/HAZARD_YELLOW001_STRIP", (1984, -768, 592), (1, 0, 0), (0, 0, 1), (0, 1, 0), 112, 20),
         ("SIGNS/HAZARD_RED001", (1848, -1184, 352), (1, 0, 0), (0, 0, 1), (0, 1, 0), 32, 32),
         ("SIGNS/HAZARD_RED001", (2120, -1184, 352), (1, 0, 0), (0, 0, 1), (0, 1, 0), 32, 32),
         ("SIGNS/CAPTURE_RED", (2312, -1920, 512), (1, 0, 0), (0, 0, 1), (0, 1, 0), 48, 48),
         ("OVERLAYS/CASTLE_WALL_CRACK01", (-1816, -1824, 80), (1, 0, 0), (0, 0, 1), (0, -1, 0), 36, 36),
-        ("OVERLAYS/CASTLE_WALL_CRACK01", (592, -1728, 224), (1, 0, 0), (0, 0, 1), (0, -1, 0), 40, 40),
+        ("OVERLAYS/CASTLE_WALL_CRACK01", (596, -1728, 224), (1, 0, 0), (0, 0, 1), (0, -1, 0), 32, 32),
         ("OVERLAYS/CASTLE_WALL_CRACK01", (1984, -512, 336), (1, 0, 0), (0, 0, 1), (0, -1, 0), 40, 40),
-        ("OVERLAYS/CASTLE_WALL_CRACK01", (704, 1536, 448), (1, 0, 0), (0, 0, 1), (0, -1, 0), 56, 56),
-        ("OVERLAYS/CASTLE_WALL_CRACK01", (1984, 1536, 448), (1, 0, 0), (0, 0, 1), (0, -1, 0), 56, 56),
+        ("OVERLAYS/CASTLE_WALL_CRACK01", (752, 1536, 560), (1, 0, 0), (0, 0, 1), (0, -1, 0), 28, 28),
+        ("OVERLAYS/CASTLE_WALL_CRACK01", (1820, 1536, 448), (1, 0, 0), (0, 0, 1), (0, -1, 0), 32, 32),
         ("PL_BARNBLITZ/SIGN_LOCKER_ROOM001", (1328, 1536, 540), (1, 0, 0), (0, 0, 1), (0, -1, 0), 40, 24),
     ]
     for omat, oorg, obu, obv, obn, ohu, ohv in wall_overlays:
@@ -4587,8 +4794,8 @@ def build() -> VMFMap:
         ((-128, -1312, 448), (112, -1392, 480), 64),
         ((544, -1440, 480), (864, -1728, 368), 72),
         ((864, -1728, 368), (864, -2368, 368), 96),
-        ((704, -1592, 528), (1024, -1472, 384), 80),
-        ((704, -1592, 528), (1184, -896, 320), 108),
+        ((704, -1636, 546), (1024, -1472, 384), 80),
+        ((704, -1636, 546), (1184, -896, 320), 108),
         ((816, -1648, 544), (568, -1088, 380), 84),
         ((1264, -64, 512), (1024, -384, 320), 68),
         ((1264, -64, 512), (1344, 320, 384), 76),
@@ -4773,6 +4980,261 @@ def build() -> VMFMap:
     )
 
     # ==================================================================
+    # KINETIC CHECKPOINT CAPTURE PAYOFFS (CP 1, CP 2, CP 3):
+    # Signal beacon swaps (RED -> BLU) + sky spotlights + power beams + retracting/rotating
+    # machinery + staggered steam/spark bursts + verified TF2 industrial klaxon audio!
+    # ==================================================================
+    # --- CP 1 (Outpost Ridge): Beacon swap + spotlight + retracting archway blast shutters + rising signal mast + steam/sparks + klaxon ---
+    for sp_name, sp_org, sp_col, sp_scale, sp_on in (
+        ("cp1_beacon_red", "-278 -1152 464", "255 85 45", "0.65", "1"),
+        ("cp1_beacon_blu", "-278 -1152 464", "60 195 255", "0.90", "0"),
+        ("cp1_beacon_blu_east", "-124 -1152 464", "60 195 255", "0.85", "0"),
+        ("cp2_beacon_red", "1010 -640 520", "255 80 40", "0.75", "1"),
+        ("cp2_beacon_blu", "1010 -640 520", "60 195 255", "1.00", "0"),
+        ("cp2_radar_beacon_blu", "1264 -64 520", "75 215 255", "1.15", "0"),
+        ("cp3_beacon_red", "704 1216 656", "255 80 40", "0.75", "1"),
+        ("cp3_beacon_blu", "704 1216 656", "60 205 255", "1.00", "0"),
+        ("cp3_bulkhead_beacon_blu", "1560 960 620", "60 215 255", "0.95", "0"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="env_sprite",
+                properties={
+                    "targetname": sp_name,
+                    "origin": sp_org,
+                    "model": "sprites/glow01.vmt",
+                    "rendermode": "9",
+                    "renderamt": "255",
+                    "rendercolor": sp_col,
+                    "scale": sp_scale,
+                    "GlowProxySize": "10",
+                    "HDRColorScale": "0.9",
+                    "spawnflags": sp_on,
+                },
+            )
+        )
+    for spot_name, spot_org, spot_ang, spot_col, spot_len, spot_w in (
+        ("cp1_spot_blu", "-260 -1152 476", "-50 180 0", "80 195 255", "512", "48"),
+        ("cp2_spot_blu", "1264 -64 480", "-28 140 0", "80 205 255", "768", "64"),
+        ("cp3_spot_blu", "704 1216 668", "25 0 0", "80 210 255", "640", "56"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="point_spotlight",
+                properties={
+                    "targetname": spot_name,
+                    "origin": spot_org,
+                    "angles": spot_ang,
+                    "rendercolor": spot_col,
+                    "spotlightlength": spot_len,
+                    "spotlightwidth": spot_w,
+                    "HDRColorScale": "0.9",
+                    "spawnflags": "2",
+                },
+            )
+        )
+    for mv_name, mv_mins, mv_maxs, mv_dir, mv_dist, mv_spd, mv_mat in (
+        ("cp1_gate_shutter_l", (-200, -1272, 384), (-184, -1152, 414), "0 270 0", "96", "120", "SIGNS/HAZARD_YELLOW001"),
+        ("cp1_gate_shutter_r", (-200, -1152, 384), (-184, -1032, 414), "0 90 0", "96", "120", "SIGNS/HAZARD_YELLOW001"),
+        ("cp1_relay_mast", (-220, -1048, 496), (-204, -1032, 572), "-90 0 0", "88", "110", "METAL/IBEAM001B"),
+        ("cp2_relay_fin", (1002, -648, 424), (1018, -632, 508), "-90 0 0", "88", "110", "METAL/IBEAM001B"),
+        ("cp3_bulkhead_shutter", (1596, 844, 568), (1620, 1076, 606), "-90 0 0", "64", "96", "SIGNS/HAZARD_YELLOW001"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="func_movelinear",
+                properties={
+                    "targetname": mv_name,
+                    "movedir": mv_dir,
+                    "movedistance": mv_dist,
+                    "speed": mv_spd,
+                    "startposition": "0",
+                    "blockdamage": "0",
+                    "spawnflags": "8",
+                },
+                brushes=[Brush.box(mv_mins, mv_maxs, material=mv_mat, label=mv_name)],
+            )
+        )
+    # CP 2 rotating radar beacon armature atop pedestal rim (spins up on CP 2 capture!)
+    m.vmf.add_entity(
+        Entity(
+            classname="func_rotating",
+            properties={
+                "targetname": "cp2_beacon_spinner",
+                "origin": "1264 -64 396",
+                "maxspeed": "110",
+                "fanfriction": "20",
+                "spawnflags": "64",
+            },
+            brushes=[
+                Brush.box((1216, -72, 390), (1312, -56, 402), material="SIGNS/HAZARD_YELLOW001", label="cp2_beacon_spinner_arm"),
+            ],
+        )
+    )
+    # CP 2 & CP 3 telemetry power beams lighting up toward the next objective!
+    for tgt_name, tgt_org in (
+        ("cp2_beam_start", "1010 -640 512"),
+        ("cp2_beam_end", "1264 -64 464"),
+        ("cp3_beam_start", "704 1216 660"),
+        ("cp3_beam_end", "1564 960 620"),
+    ):
+        m.vmf.add_entity(Entity(classname="info_target", properties={"targetname": tgt_name, "origin": tgt_org}))
+    for bm_name, bm_org, bm_s, bm_e, bm_col, bm_w, bm_noise in (
+        ("cp2_relay_beam", "1136 -352 488", "cp2_beam_start", "cp2_beam_end", "70 215 255", "8", "4"),
+        ("cp3_conduit_beam", "1134 1088 640", "cp3_beam_start", "cp3_beam_end", "80 215 255", "7", "6"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="env_beam",
+                properties={
+                    "targetname": bm_name,
+                    "origin": bm_org,
+                    "LightningStart": bm_s,
+                    "LightningEnd": bm_e,
+                    "texture": "sprites/laserbeam.vmt",
+                    "rendercolor": bm_col,
+                    "renderamt": "240",
+                    "BoltWidth": bm_w,
+                    "NoiseAmplitude": bm_noise,
+                    "life": "0",
+                    "spawnflags": "0",
+                },
+            )
+        )
+    for st_name, st_org, st_ang, st_len in (
+        ("cp1_steam_l", "-264 -1296 412", "-35 180 0", "140"),
+        ("cp1_steam_r", "-264 -1008 412", "-35 180 0", "140"),
+        ("cp2_steam_1", "1008 -640 384", "-45 180 0", "160"),
+        ("cp2_steam_2", "1168 -140 384", "-45 225 0", "160"),
+        ("cp3_steam_1", "704 1344 592", "45 270 0", "150"),
+        ("cp3_steam_2", "1152 1184 592", "45 180 0", "150"),
+        ("cp3_steam_3", "1560 1080 560", "35 180 0", "150"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="env_steam",
+                properties={
+                    "targetname": st_name,
+                    "origin": st_org,
+                    "angles": st_ang,
+                    "InitialState": "0",
+                    "Type": "0",
+                    "SpreadSpeed": "24",
+                    "Speed": "185",
+                    "StartSize": "12",
+                    "EndSize": "40",
+                    "Rate": "32",
+                    "JetLength": st_len,
+                    "rendercolor": "210 238 255",
+                    "renderamt": "210",
+                },
+            )
+        )
+    for sk_name, sk_org in (
+        ("cp1_spark_l", "-264 -1272 404"),
+        ("cp1_spark_r", "-264 -1032 404"),
+        ("cp2_spark_1", "1008 -640 480"),
+        ("cp2_spark_2", "1264 -144 384"),
+        ("cp3_spark_1", "704 1216 648"),
+        ("cp3_spark_2", "1560 960 604"),
+    ):
+        m.vmf.add_entity(
+            Entity(
+                classname="env_spark",
+                properties={
+                    "targetname": sk_name,
+                    "origin": sk_org,
+                    "Magnitude": "4",
+                    "TrailLength": "2",
+                    "MaxDelay": "0.35",
+                    "spawnflags": "128",
+                },
+            )
+        )
+    m.vmf.add_entity(
+        Entity(
+            classname="env_shake",
+            properties={
+                "targetname": "cp3_shake",
+                "origin": "704 1216 448",
+                "amplitude": "5",
+                "radius": "1800",
+                "duration": "2.0",
+                "frequency": "30",
+            },
+        )
+    )
+    _add_ambient(m, (-192, -1152, 320), "mvm/mvm_cpoint_klaxon.wav", targetname="cp1_sfx_klaxon", health=10, radius=2400, spawnflags=49)
+    _add_ambient(m, (-192, -1152, 420), "misc/doomsday_cap_open_start.wav", targetname="cp1_sfx_mech", health=10, radius=2000, spawnflags=49)
+    _add_ambient(m, (848, -640, 320), "ambient/alarms/klaxon1.wav", targetname="cp2_sfx_klaxon", health=10, radius=2800, spawnflags=49)
+    _add_ambient(m, (1264, -64, 400), "misc/doomsday_cap_open_start.wav", targetname="cp2_sfx_mech", health=10, radius=2400, spawnflags=49)
+    _add_ambient(m, (704, 1216, 520), "ambient/alarms/doomsday_lift_alarm.wav", targetname="cp3_sfx_klaxon", health=10, radius=2800, spawnflags=49)
+    _add_ambient(m, (1568, 960, 520), "misc/doomsday_cap_open_start.wav", targetname="cp3_sfx_mech", health=10, radius=2400, spawnflags=49)
+
+    cp1_relay = Entity(classname="logic_relay", properties={"targetname": "cp1_cap_relay", "origin": "-192 -1152 384", "StartDisabled": "0"})
+    cp1_relay.add_connection("OnTrigger", "cp1_beacon_red", "HideSprite", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_beacon_blu", "ShowSprite", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_beacon_blu_east", "ShowSprite", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_spot_blu", "LightOn", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_gate_shutter_l", "Open", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_gate_shutter_r", "Open", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_relay_mast", "Open", delay=0.10, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_steam_l", "TurnOn", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_steam_r", "TurnOn", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_steam_l", "TurnOff", delay=3.5, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_steam_r", "TurnOff", delay=3.5, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_spark_l", "StartSpark", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_spark_r", "StartSpark", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_spark_l", "StopSpark", delay=3.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_spark_r", "StopSpark", delay=3.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_sfx_klaxon", "PlaySound", delay=0.0, refire=1)
+    cp1_relay.add_connection("OnTrigger", "cp1_sfx_mech", "PlaySound", delay=0.15, refire=1)
+    m.vmf.add_entity(cp1_relay)
+
+    cp2_relay = Entity(classname="logic_relay", properties={"targetname": "cp2_cap_relay", "origin": "848 -640 384", "StartDisabled": "0"})
+    cp2_relay.add_connection("OnTrigger", "cp2_beacon_red", "HideSprite", delay=0.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_beacon_blu", "ShowSprite", delay=0.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_radar_beacon_blu", "ShowSprite", delay=0.10, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_spot_blu", "LightOn", delay=0.10, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_relay_fin", "Open", delay=0.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_beacon_spinner", "Start", delay=0.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_relay_beam", "TurnOn", delay=0.15, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_steam_1", "TurnOn", delay=0.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_steam_2", "TurnOn", delay=0.20, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_steam_1", "TurnOff", delay=4.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_steam_2", "TurnOff", delay=4.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_spark_1", "StartSpark", delay=0.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_spark_2", "StartSpark", delay=0.15, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_spark_1", "StopSpark", delay=3.5, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_spark_2", "StopSpark", delay=3.5, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_sfx_klaxon", "PlaySound", delay=0.0, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_sfx_klaxon", "PlaySound", delay=0.80, refire=1)
+    cp2_relay.add_connection("OnTrigger", "cp2_sfx_mech", "PlaySound", delay=0.15, refire=1)
+    m.vmf.add_entity(cp2_relay)
+
+    cp3_relay = Entity(classname="logic_relay", properties={"targetname": "cp3_cap_relay", "origin": "704 1216 544", "StartDisabled": "0"})
+    cp3_relay.add_connection("OnTrigger", "cp3_beacon_red", "HideSprite", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_beacon_blu", "ShowSprite", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_bulkhead_beacon_blu", "ShowSprite", delay=0.25, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_spot_blu", "LightOn", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_conduit_beam", "TurnOn", delay=0.10, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_bulkhead_shutter", "Open", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_steam_1", "TurnOn", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_steam_2", "TurnOn", delay=0.30, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_steam_3", "TurnOn", delay=0.60, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_steam_1", "TurnOff", delay=4.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_steam_2", "TurnOff", delay=4.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_steam_3", "TurnOff", delay=4.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_spark_1", "StartSpark", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_spark_2", "StartSpark", delay=0.20, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_spark_1", "StopSpark", delay=3.5, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_spark_2", "StopSpark", delay=3.5, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_shake", "StartShake", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_sfx_klaxon", "PlaySound", delay=0.0, refire=1)
+    cp3_relay.add_connection("OnTrigger", "cp3_sfx_mech", "PlaySound", delay=0.15, refire=1)
+    m.vmf.add_entity(cp3_relay)
+
+    # ==================================================================
     # VALVE-SPEC SHARED FLIPPING MID SPAWN (`pl_upward` pattern!), 60s SETUP & 1.5s FINALE CLIMAX WIRING
     # ==================================================================
     final_path_node = pl_info["path_nodes"][-1] if isinstance(pl_info, dict) and "path_nodes" in pl_info else ""
@@ -4791,9 +5253,11 @@ def build() -> VMFMap:
             ent.add_connection("OnSetupFinished", blu_init_room["door2_trigger"], "Enable", refire=1)
             ent.add_connection("OnSetupFinished", blu_init_room["door2"], "Open", refire=1)
         elif ent.classname == "team_control_point" and tn == "pl_cp_1":
+            ent.add_connection("OnCapTeam2", "cp1_cap_relay", "Trigger", refire=1)
             ent.add_connection("OnCapTeam2", "tf_gamerules", "SetBlueTeamRespawnWaveTime", "3", refire=1)
             ent.add_connection("OnCapTeam2", "tf_gamerules", "SetRedTeamRespawnWaveTime", "5", refire=1)
         elif ent.classname == "team_control_point" and tn == "pl_cp_2":
+            ent.add_connection("OnCapTeam2", "cp2_cap_relay", "Trigger", refire=1)
             # BLU advances Outpost -> Relay Forward Base
             ent.add_connection("OnCapTeam2", blu_init_room["spawns"], "Disable", refire=1)
             for key in ("spawns", "respawnroom", "visualizer", "door_trigger"):
@@ -4811,6 +5275,7 @@ def build() -> VMFMap:
             ent.add_connection("OnCapTeam2", "tf_gamerules", "SetBlueTeamRespawnWaveTime", "3", refire=1)
             ent.add_connection("OnCapTeam2", "tf_gamerules", "SetRedTeamRespawnWaveTime", "6", refire=1)
         elif ent.classname == "team_control_point" and tn == "pl_cp_3":
+            ent.add_connection("OnCapTeam2", "cp3_cap_relay", "Trigger", refire=1)
             # Shared Conduit Mid Spawn FLIPS from RED -> BLU (`pl_upward` single-visualizer SetTeam 3 pattern!)
             ent.add_connection("OnCapTeam2", blu_fwd1_room["spawns"], "Disable", refire=1)
             ent.add_connection("OnCapTeam2", mid_conduit_room["spawns"], "Disable", refire=1)
@@ -4843,5 +5308,68 @@ def build() -> VMFMap:
             ent.connections = new_conns
             ent.add_connection("OnPass", "pl_round_timer", "Pause", delay=0.0, refire=1)
             ent.add_connection("OnPass", "pl_geothermal_meltdown", "Trigger", delay=0.0, refire=1)
+
+    # Promote non-sealing sloped/angled/decorative world brushes (pitched roofs, snow slopes,
+    # ramps, stairs, octagonal pedestals, trusses, skyline houses) to func_detail so VVIS runs
+    # cleanly and fast without needing interior TOOLSSKYBOX VIS curtains!
+    _detail_suffixes = (
+        "_slope_w", "_slope_e", "_slope_s", "_slope_n",
+        "_ridge_crest", "_ridge_spine", "_snowbank", "_snowslope",
+        "_gable_w", "_gable_e", "_gable_s", "_gable_n",
+        "_saltbox_s", "_saltbox_n",
+        "_roof_w", "_roof_e", "_roof_s", "_roof_n",
+    )
+    _detail_prefixes = (
+        "vista_west_radar_crag_", "vista_sw_buttress_", "vista_se_buttress_", "vista_terrace_e_",
+        "ramp1_cart_", "ramp1_north_flank", "ramp1_north_shed_pitch", "ramp1_south_flank",
+        "ramp1b_gully_descent", "ramp1b_west_snow_flank",
+        "ramp2a_portal_climb", "ramp2_main_cart", "ramp2_east_maint_flank", "ramp3_reactor_descent",
+        "z1_gorge_ramp_", "z1_shed_roof_ramp", "cp1_lodge_ramp_", "z2_undercroft_ramp_",
+        "z2_trench_canopy_", "z2_trench_ramp_north", "z2_weather_ramp_", "cp2_pavilion_ramp_north",
+        "underpass_stair_", "tunnel_duct_ramp_", "z4_coolant_stair_",
+        "z4_shield_roof_ramp_n", "z4_east_balcony_ramp", "z4_balcony_ramp_",
+        "cp2_radar_pedestal_oct", "tunnel_chicane_server_pillar", "chamber_flank_",
+        "geothermal_reactor_column", "reactor_dome_truss_", "south_balcony_col_",
+        "z2_undercroft_pier_", "z2_gully_trestle_", "skyline_",
+    )
+    kept_world: list[Brush] = []
+    promoted_detail: list[Brush] = []
+    for br in vmf.world_brushes:
+        lbl = br.label or ""
+        if lbl and not lbl.startswith("clip_") and (
+            lbl.endswith(_detail_suffixes) or lbl.startswith(_detail_prefixes)
+        ):
+            promoted_detail.append(br)
+        else:
+            kept_world.append(br)
+    if promoted_detail:
+        vmf.world_brushes = kept_world
+        vmf.add_entity(Entity(classname="func_detail", brushes=promoted_detail))
+
+    # Valve-standard lightmap optimization: use coarser lightmapscale (32/64) on gigantic
+    # non-playable skybox floors, 3D skybox terrain, outer glacier rims, and high roofs while
+    # preserving crisp lightmapscale=16 on all playable floors, walls, cover, and interiors!
+    _coarse_64 = ("shell_floor", "sky3d_")
+    _coarse_32 = (
+        "rim_", "massif_", "ridge_", "spine_", "spur_", "seal_", "vista_",
+        "tunnel_cap_", "z4_hall_roof_", "z4_hall_monitor_", "skyline_",
+        "subfloor", "subbase",
+    )
+    all_brushes_for_lm: list[Brush] = list(vmf.world_brushes)
+    for ent in vmf.entities:
+        if ent.classname == "func_detail":
+            all_brushes_for_lm.extend(ent.brushes)
+    for br in all_brushes_for_lm:
+        lbl = br.label or ""
+        min_z = min(p[2] for s in br.sides for p in (s.p1, s.p2, s.p3))
+        if min_z < -1000 or lbl.startswith(_coarse_64):
+            lm = 64
+        elif any(k in lbl for k in _coarse_32):
+            lm = 32
+        else:
+            continue
+        for s in br.sides:
+            if s.dispinfo is None and not s.material.upper().startswith("TOOLS/"):
+                s.lightmapscale = lm
 
     return vmf

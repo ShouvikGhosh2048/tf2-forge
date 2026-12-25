@@ -189,10 +189,10 @@ def _add_two_strata_cliff(
     label: str,
 ) -> None:
     mid_z = base_z + (top_z - base_z) * 0.5
-    low_fm = {f: "TOOLS/TOOLSNODRAW" for f in nodraw_faces} if nodraw_faces else None
-    hi_fm: dict[str, str] = {"top": cap_mat}
-    for f in (*nodraw_faces, *upper_nodraw_faces):
-        hi_fm[f] = "TOOLS/TOOLSNODRAW"
+    # Keep ALL vertical cliff faces solid opaque rock (zero TOOLSNODRAW void gaps anywhere!)
+    _ = (nodraw_faces, upper_nodraw_faces)
+    low_fm: dict[str, str] = {"top": "TOOLS/TOOLSNODRAW", "bottom": "TOOLS/TOOLSNODRAW"}
+    hi_fm: dict[str, str] = {"top": cap_mat, "bottom": "TOOLS/TOOLSNODRAW"}
     m.add_box(
         (x0, y0, base_z),
         (x1, y1, mid_z),
@@ -318,27 +318,33 @@ def _add_stair_treads(
     steps: int = 8,
     mat: str = "CONCRETE/STONESTAIR001",
     trim_mat: str = "MEDIEVAL/STONETRIM001A",
+    skip_sides: tuple[str, ...] = (),
     label: str = "stairs",
 ) -> None:
-    """Add visual `func_detail` stair risers/curbs hugging the sides of a clipped ramp."""
-    # Side stringer curbs (8 HU wide on each edge, raised cleanly without encroaching walkway)
+    """Add visual `func_detail` stair risers/curbs hugging the exposed sides of a clipped ramp."""
+    # Side stringer curbs (8 HU wide on each exposed edge; skip walled sides to prevent Z-fighting)
     dz = (z1 - z0) / steps
+    bot_nd = {"bottom": "TOOLS/TOOLSNODRAW"}
     if ascend_toward in ("+x", "-x"):
         dx = (x1 - x0) / steps
         for i in range(steps):
             sx0 = x0 + i * dx if ascend_toward == "+x" else x1 - (i + 1) * dx
             sx1 = sx0 + dx
             sz1 = z0 + (i + 1) * dz
-            detail_brushes.append(Brush.box((sx0, y0 - 8, z0), (sx1, y0, sz1 + 6), material=trim_mat, label=f"{label}_cs_{i}"))
-            detail_brushes.append(Brush.box((sx0, y1, z0), (sx1, y1 + 8, sz1 + 6), material=trim_mat, label=f"{label}_cn_{i}"))
+            if "south" not in skip_sides:
+                detail_brushes.append(Brush.box((sx0, y0 - 8, z0), (sx1, y0, sz1 + 6), material=trim_mat, face_materials=bot_nd, label=f"{label}_cs_{i}"))
+            if "north" not in skip_sides:
+                detail_brushes.append(Brush.box((sx0, y1, z0), (sx1, y1 + 8, sz1 + 6), material=trim_mat, face_materials=bot_nd, label=f"{label}_cn_{i}"))
     else:
         dy = (y1 - y0) / steps
         for i in range(steps):
             sy0 = y0 + i * dy if ascend_toward == "+y" else y1 - (i + 1) * dy
             sy1 = sy0 + dy
             sz1 = z0 + (i + 1) * dz
-            detail_brushes.append(Brush.box((x0 - 8, sy0, z0), (x0, sy1, sz1 + 6), material=trim_mat, label=f"{label}_cw_{i}"))
-            detail_brushes.append(Brush.box((x1, sy0, z0), (x1 + 8, sy1, sz1 + 6), material=trim_mat, label=f"{label}_ce_{i}"))
+            if "west" not in skip_sides:
+                detail_brushes.append(Brush.box((x0 - 8, sy0, z0), (x0, sy1, sz1 + 6), material=trim_mat, face_materials=bot_nd, label=f"{label}_cw_{i}"))
+            if "east" not in skip_sides:
+                detail_brushes.append(Brush.box((x1, sy0, z0), (x1 + 8, sy1, sz1 + 6), material=trim_mat, face_materials=bot_nd, label=f"{label}_ce_{i}"))
     _ = mat
 
 
@@ -491,9 +497,9 @@ def _add_diagonal_aqueduct_span(
         ps1 = min(length, ps + pier_half_s)
         if ps1 - ps0 < 24.0 or flume_bed_z0 - zb < 64.0:
             continue
-        # Solid world-brush masonry shaft (provides real PVS occlusion + overlay binding!)
+        # Solid world-brush masonry shaft (top nodrawed under flume bed -> zero Z-fighting with voussoirs/bed!)
         m.vmf.add_world_brush(
-            make_prism_brush(_rect(ps0, ps1, -hw, hw), zb, flume_bed_z0, side_mat=stone_mat, top_mat=trim_mat, label=f"{label}_pier_{idx_p}")
+            make_prism_brush(_rect(ps0, ps1, -hw, hw), zb, flume_bed_z0, side_mat=stone_mat, top_mat="TOOLS/TOOLSNODRAW", label=f"{label}_pier_{idx_p}")
         )
         # Record planar side-face overlay anchors ONLY on explicitly exposed middle pier cheeks (100% BSP polygon coverage!)
         if 0 < idx_p < len(pier_s) - 1 and (flume_bed_z0 - zb) >= 160.0:
@@ -567,7 +573,7 @@ def _add_diagonal_aqueduct_span(
                         round(vz0 - (8.0 if is_key else 0.0), 1),
                         round(vz1 + (6.0 if is_key else 0.0), 1),
                         side_mat=trim_mat if is_key else stone_mat,
-                        top_mat=trim_mat,
+                        top_mat=trim_mat if is_key else "TOOLS/TOOLSNODRAW",
                         label=f"{label}_a{idx_a}_v{i}",
                     )
                 )
@@ -771,7 +777,14 @@ def _add_walkable_building(
     cy = (y0 + y1) * 0.5
 
     if z0 > 0:
-        m.add_box((x0, y0, z0 - 16.0), (x1, y1, z0), material=floor_mat, label=f"{label}_floor")
+        # 2-HU raised inset floorboard slab inside the 4 walls (zero Z-fighting with underlying ground slabs!)
+        m.add_box(
+            (x0 + t, y0 + t, z0),
+            (x1 - t, y1 - t, z0 + 2.0),
+            material=floor_mat,
+            face_materials={"bottom": "TOOLS/TOOLSNODRAW"},
+            label=f"{label}_floor",
+        )
 
     roof_h = 16.0
     overhang = 8.0 if roof_deck else 16.0
@@ -803,11 +816,19 @@ def _add_walkable_building(
             m, x0 - overhang, y0 - overhang, x1 + overhang, y1 + overhang, z1 + roof_h, label=f"{label}_clip"
         )
 
-    # Structural corner pilasters in func_detail for rich wall silhouette
+    # Structural corner pilasters in func_detail for rich wall silhouette (nodraw hidden top/bottom -> zero Z-fighting!)
     if add_pilasters:
         for px in (x0 - 6.0, x1 - 10.0):
             for py in (y0 - 6.0, y1 - 10.0):
-                detail_brushes.append(Brush.box((px, py, z0), (px + 16.0, py + 16.0, z1), material=trim_mat, label=f"{label}_pil"))
+                detail_brushes.append(
+                    Brush.box(
+                        (px, py, z0),
+                        (px + 16.0, py + 16.0, z1),
+                        material=trim_mat,
+                        face_materials={"top": "TOOLS/TOOLSNODRAW", "bottom": "TOOLS/TOOLSNODRAW"},
+                        label=f"{label}_pil",
+                    )
+                )
 
     for side_name, w_mins, w_maxs, w_axis, oc in (
         ("south", (x0, y0, z0), (x1, y0 + t, z1), "x", cx),
@@ -1234,24 +1255,8 @@ def build() -> VMFMap:
     _add_two_strata_cliff(m, 2432, 352, 2560, 1344, 0, 800, lower_mat="NATURE/ROCKWALL004", upper_nodraw_faces=("west",), label="rim_east_mid")
     _add_two_strata_cliff(m, 2432, 1344, 2560, 1920, 0, 800, lower_mat="NATURE/ROCKWALL004", nodraw_faces=("west",), label="rim_east_n")
 
-    # Solid World VIS Sky-Curtains sealing mountain divides cleanly up to SKY_Z (PVS < 24% mean / < 44% p95 & 3-area split!)
-    # Every curtain sits strictly behind ridge-top trees/landmarks with ZERO prop origins inside them.
-    m.add_box((704, -2432, 864), (768, -1280, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_divide_se")
-    m.add_box((704, -1280, 960), (768, 1056, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_divide_spine")
-    m.add_box((-2560, -1008, 800), (-1152, -960, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_orchard_w")
-    m.add_box((-1152, -1008, 512), (-384, -960, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_orchard_knoll")
-    m.add_box((-2560, -320, 608), (-1792, -256, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_aqueduct_w")
-    m.add_box((-1152, 336, 864), (-384, 384, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_central_bluff")
-    m.add_box((128, 960, 864), (704, 1008, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_quarry_buttress")
-    m.add_box((0, 1008, 640), (768, 1056, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_quarry_ramp_s")
-    # Watertight West-vs-Upper-Quarry sky curtain extending flush to outer skybox wall Y=2048 (seals Z=768..776 over rim_north_mid!)
-    m.add_box((64, 1056, 640), (128, 1440, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_quarry_gate_s")
-    m.add_box((64, 1440, 776), (128, 1920, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_quarry_gate_n")
-    m.add_box((64, 1920, 768), (128, 2048, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_quarry_gate_rim")
-    # Watertight Upper-Quarry-vs-Finale sky curtain extending flush to outer skybox wall X=2560 (zero Z=768..776 slit!)
-    m.add_box((768, 304, 768), (1792, 336, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_vault_div_w")
-    m.add_box((1792, 304, 776), (1904, 336, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_vault_div_aq")
-    m.add_box((1904, 304, 768), (2560, 336, SKY_Z), material="TOOLS/TOOLSSKYBOX", label="vis_sky_vault_div_e")
+    # (Interior low-Z TOOLSSKYBOX VIS curtains removed so skybox never clips buildings/cliffs or causes outdoor pop-in;
+    # solid mountain ridges & enclosed building func_areaportals handle VIS separation cleanly!)
 
     # ==================================================================
     # 2. COMPLETE EDGE-TO-EDGE GROUND TILING & INTERMEDIATE GRADE SHIFTS
@@ -1259,7 +1264,10 @@ def build() -> VMFMap:
 
     # --- BAND A: Zone 1 Grain-Mill Siding & Terraced Orchard (X=-2560..640, Y=-2304..-960) ---
     # BLU Initial Spawn & Wide Unobstructed South Exterior Apron (Y=-2304..-1408, Z=128)
-    m.add_box((-2560, -2304, 0), (-2176, -1408, 128), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_blu_init_pad")
+    # Split cleanly around `blu_spawn_init_floor` (X=-2560..-2176, Y=-1984..-1440, Z=96..128) -> zero floor Z-fighting!
+    m.add_box((-2560, -2304, 0), (-2176, -1984, 128), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_blu_init_pad")
+    m.add_box((-2560, -1984, 0), (-2176, -1440, 96), material="CONCRETE/CONCRETEWALL006", label="gnd_blu_init_pad_under")
+    m.add_box((-2560, -1440, 0), (-2176, -1408, 128), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_blu_init_pad_n")
     m.add_box((-2176, -2304, 0), (-1344, -1840, 128), material="NATURE/ROCKWALL003A", face_materials={"top": "NATURE/GRASSFLOOR002A"}, label="gnd_z1_south_verge")
     m.add_box((-2176, -1840, 0), (-1344, -1616, 128), material="NATURE/ROCKWALL003A", face_materials={"top": "NATURE/GRAVELGROUND001"}, label="gnd_z1_siding_road")
     m.add_box((-2176, -1616, 0), (-1344, -1408, 128), material="NATURE/ROCKWALL003A", face_materials={"top": "NATURE/GRASSFLOOR002A"}, label="gnd_z1_north_verge")
@@ -1327,7 +1335,7 @@ def build() -> VMFMap:
     # East Flank Staircase (1:2.25 = 288 run / 128 rise -> 24.0 deg!) & South Terrace (X=-1664..-1152, Y=448..1008)
     m.add_box((-1664, 448, 0), (-1408, 736, 128), material="CONCRETE/CONCRETEWALL006", label="gnd_z3_flank_stair_base")
     m.add_ramp((-1664, 448, 128), (-1408, 736, 256), ascend_toward="+y", material="MEDIEVAL/STONEWALL001A", slope_material="CONCRETE/STONESTAIR001", label="z3_flank_stair_ramp")
-    _add_stair_treads(detail, -1664, 448, -1408, 736, 128, 256, ascend_toward="+y", steps=8, label="z3_flank_treads")
+    _add_stair_treads(detail, -1664, 448, -1408, 736, 128, 256, ascend_toward="+y", steps=8, skip_sides=("east",), label="z3_flank_treads")
     m.add_box((-1408, 448, 0), (-1152, 736, 256), material="NATURE/ROCKWALL003A", face_materials={"top": "NATURE/GRASSFLOOR002A"}, label="gnd_z3_terrace_se")
     m.add_box((-1664, 736, 0), (-1152, 1008, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR002"}, label="gnd_z3_terrace_main")
 
@@ -1340,8 +1348,11 @@ def build() -> VMFMap:
     m.add_box((-384, 0, 128), (-256, 384, 256), material="NATURE/ROCKWALL003A", face_materials={"top": "NATURE/GRASSFLOOR002A"}, label="gnd_central_ramp_curb")
     m.add_box((-384, 384, 0), (32, 512, 256), material="NATURE/ROCKWALL003A", face_materials={"top": "NATURE/GRAVELGROUND001"}, label="gnd_central_ramp_top")
 
-    # RED Forward Spawn ("Millridge Outpost") Plateau (X=32..640, Y=0..512, Z=256 — gives >= 192x384 flat exterior apron!)
-    m.add_box((32, 0, 0), (640, 512, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_red_fwd_pad")
+    # RED Forward Spawn ("Millridge Outpost") Plateau (X=32..640, Y=0..512, Z=256 — split cleanly around red_spawn_fwd_floor X=224..640, Y=32..480!)
+    m.add_box((32, 0, 0), (224, 512, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_red_fwd_pad")
+    m.add_box((224, 0, 0), (640, 32, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_red_fwd_pad_s")
+    m.add_box((224, 480, 0), (640, 512, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_red_fwd_pad_n")
+    m.add_box((224, 32, 0), (640, 480, 224), material="CONCRETE/CONCRETEWALL006", label="gnd_red_fwd_pad_under")
 
     # Wide Parallel Side Hillside Cliff Flank Courtyard (X=-1152..128, Y=384..1008, Z=256 — +98,304 HU^2 multi-lane space!)
     m.add_box((-1152, 384, 0), (-384, 512, 256), material="NATURE/ROCKWALL003A", face_materials={"top": "NATURE/GRASSFLOOR002A"}, label="gnd_cliff_flank_south_ext")
@@ -1353,7 +1364,8 @@ def build() -> VMFMap:
 
     # --- BAND D: North Corridor — BLU Fwd Spawn, Pump-House Interior & 1:4 Quarry Switchback (Y=1008..1920) ---
     _add_two_strata_cliff(m, -2560, 1008, -2176, 1216, 0, 640, nodraw_faces=("east",), label="bluff_blu_fwd_s")
-    m.add_box((-2560, 1216, 0), (-2176, 1728, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_blu_fwd_pad")
+    # Recessed cleanly to Z=224 right underneath `blu_spawn_fwd_floor` (Z=224..256) -> zero floor Z-fighting!
+    m.add_box((-2560, 1216, 0), (-2176, 1728, 224), material="CONCRETE/CONCRETEWALL006", label="gnd_blu_fwd_pad")
     _add_two_strata_cliff(m, -2560, 1728, -2176, 1920, 0, 640, nodraw_faces=("east",), label="bluff_blu_fwd_n")
 
     # Pump-House West Vestibule + Interior + East Apron (X=-2176..64, Y=1008..1920, Z=256)
@@ -1361,12 +1373,13 @@ def build() -> VMFMap:
 
     # Final 1:4 Quarry Switchback Climb (X=64..832, 768 run x 192 rise = 14.0 deg, Z=256 -> 448!)
     # Hollowed cleanly at Y=1152..1376, Z=256..416 for the Connected Low-Level Waterworks Maintenance Flank!
-    # South solid cliff wall (Y=1008..1152, Z=0..640) + north divider cliff (Y=1376..1440, Z=0..640) + upper cliff roof (Y=1152..1376, Z=416..640)
-    _add_two_strata_cliff(m, 0, 1008, 832, 1152, 0, 640, lower_mat="NATURE/ROCKWALL004", upper_nodraw_faces=("east",), label="quarry_ramp_south_wall_s")
+    # South solid cliff wall (X=0..64 sits on Z=256 gnd_pumphouse_floor; X=64..832 starts at Z=0 -> zero overlap!)
+    _add_two_strata_cliff(m, 0, 1008, 64, 1152, 256, 640, lower_mat="NATURE/ROCKWALL004", label="quarry_ramp_south_wall_sw")
+    _add_two_strata_cliff(m, 64, 1008, 832, 1152, 0, 640, lower_mat="NATURE/ROCKWALL004", upper_nodraw_faces=("east",), label="quarry_ramp_south_wall_s")
     _add_two_strata_cliff(m, 64, 1376, 832, 1440, 0, 640, lower_mat="NATURE/ROCKWALL004", upper_nodraw_faces=("north", "east"), label="quarry_ramp_south_wall_n")
     _add_two_strata_cliff(m, 64, 1152, 832, 1376, 416, 640, lower_mat="NATURE/ROCKWALL004", upper_nodraw_faces=("east",), label="quarry_ramp_south_wall_roof")
-    # Waterworks Tunnel floor (Z=0..256) under quarry_ramp_south_wall & West Vestibule (X=0..64, Y=1152..1440)
-    m.add_box((0, 1152, 0), (832, 1440, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_west_tunnel_floor")
+    # Waterworks Tunnel floor (X=64..832, Y=1152..1376, Z=0..256 — cleanly non-overlapping with gnd_pumphouse_floor & south_wall_n!)
+    m.add_box((64, 1152, 0), (832, 1376, 256), material="CONCRETE/CONCRETEWALL006", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_west_tunnel_floor")
     m.add_box((0, 1152, 416), (64, 1440, 640), material="CONCRETE/CONCRETEWALL011", label="ww_west_vestibule_roof")
     _add_playerclip_cap(m, 0, 1152, 64, 1440, 640, SKY_Z, label="ww_west_vestibule_clip")
     m.add_box((64, 1440, 0), (832, 1744, 256), material="CONCRETE/CONCRETEWALL006", label="gnd_quarry_ramp_base")
@@ -1376,16 +1389,12 @@ def build() -> VMFMap:
     m.add_box((64, 1776, 0), (832, 1920, 256), material="CONCRETE/CONCRETEWALL006", label="gnd_quarry_flank_base")
     m.add_ramp((64, 1776, 256), (832, 1920, 448), ascend_toward="+x", material="CONCRETE/CONCRETEWALL006", slope_material="CONCRETE/CONCRETEFLOOR002", label="quarry_north_flank_ramp")
 
-    # RED Quarry Switchback Stone-and-Brick Gatehouse Arch (X=64..128, Y=1440..1920, Z=544..776 -> seals West vs Upper Quarry Area!)
+    # RED Quarry Switchback Stone-and-Brick Gatehouse Arch (X=64..128, Y=1440..1920, Z=544..776)
     # Main Switchback Portal (Y=1440..1744, Z=256..544 = 288 HU clearance!) + North Flank Portal (Y=1776..1920, Z=256..448 = 192 HU clearance!)
     m.add_box((64, 1440, 544), (128, 1744, 776), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "MEDIEVAL/STONETRIM001A"}, label="quarry_gate_hdr_main")
     m.add_box((64, 1744, 592), (128, 1776, 776), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "MEDIEVAL/STONETRIM001A"}, label="quarry_gate_pier_mid")
     m.add_box((64, 1776, 448), (128, 1920, 776), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "MEDIEVAL/STONETRIM001A"}, label="quarry_gate_hdr_flank")
     _add_playerclip_cap(m, 64, 1440, 128, 1920, 776, SKY_Z, label="quarry_gate_clip")
-    # Seal ALL THREE portals on X=64..128 (Switchback Main, North Flank, Waterworks Tunnel) with active `func_areaportal`s!
-    _add_areaportal(m, (88, 1440, 256), (104, 1744, 544), "ap_quarry_gate_main")
-    _add_areaportal(m, (88, 1776, 256), (104, 1920, 448), "ap_quarry_gate_flank")
-    _add_areaportal(m, (88, 1152, 256), (104, 1376, 416), "ap_ww_west_tunnel")
 
     # Upper Limestone Quarry North Bench (X=832..2432, Y=1008..1920, Z=448)
     # Hollowed below Z=416 for Waterworks Tunnel (X=832..1456, Y=1152..1376) & Expanded Sub-Quarry Cistern Hall (X=992..1792, Y=448..1280 -> ~9.1% below-track!)
@@ -1412,14 +1421,17 @@ def build() -> VMFMap:
     m.add_box((992, 352, 0), (1360, 416, 448), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "NATURE/GRAVELGROUND001"}, label="ww_cistern_wall_s")
     m.add_box((1360, 352, 416), (1472, 416, 448), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "NATURE/GRAVELGROUND001"}, label="ww_finale_conn_slab")
     m.add_box((992, 416, 416), (1472, 1008, 448), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "NATURE/GRAVELGROUND001"}, label="gnd_quarry_ww_slab_s")
-    # Solid Cistern Hall Floor (Z=0..256) spanning X=832..1792, Y=352..1376 + Exit Ramp A (X=832..992, Y=768..1216, Z=256->448, 23.2 deg!)
-    m.add_box((832, 352, 0), (1472, 1376, 256), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_cistern_floor_w")
+    # Solid Cistern Hall Floor (Z=0..256) split cleanly around surrounding solid walls -> zero brush overlap!
+    m.add_box((832, 768, 0), (992, 1376, 256), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_cistern_floor_nw")
+    m.add_box((992, 416, 0), (1456, 1376, 256), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_cistern_floor_w")
+    m.add_box((1456, 416, 0), (1472, 1280, 256), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_cistern_floor_mid")
+    m.add_box((1360, 352, 0), (1472, 416, 256), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_cistern_floor_s")
     m.add_box((1472, 448, 0), (1792, 1280, 256), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_cistern_floor_e")
     m.add_ramp((832, 768, 256), (992, 1216, 448), ascend_toward="-y", material="MEDIEVAL/STONEWALL001A", slope_material="CONCRETE/STONESTAIR001", label="ww_exit_ramp_quarry")
-    _add_stair_treads(detail, 832, 768, 992, 1216, 256, 448, ascend_toward="-y", steps=10, label="ww_ramp_a_treads")
-    # Protective stone parapet curbs & handrails around Exit Stairwell A opening at Z=448 (quarry_control_annex guards Y=848..1088!)
-    detail.append(Brush.box((992, 1088, 448), (1008, 1224, 472), material="MEDIEVAL/STONETRIM001A", label="ww_stair_a_curb_e"))
-    detail.append(Brush.box((832, 1216, 448), (1008, 1232, 472), material="MEDIEVAL/STONETRIM001A", label="ww_stair_a_curb_n"))
+    _add_stair_treads(detail, 832, 768, 992, 1216, 256, 448, ascend_toward="-y", steps=10, skip_sides=("west",), label="ww_ramp_a_treads")
+    # Protective stone parapet curbs & handrails around Exit Stairwell A opening at Z=448 (non-overlapping corner!)
+    detail.append(Brush.box((992, 1088, 448), (1008, 1216, 472), material="MEDIEVAL/STONETRIM001A", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label="ww_stair_a_curb_e"))
+    detail.append(Brush.box((832, 1216, 448), (1008, 1232, 472), material="MEDIEVAL/STONETRIM001A", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label="ww_stair_a_curb_n"))
     m.add_prop("models/props_trainyard/handrail128.mdl", (1000, 1152, 472), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_trainyard/handrail128.mdl", (912, 1224, 472), angles=(0, 90, 0), solid=0)
     # East Quarry Road slab (X=1472..2432, Y=352..1008, Z=448 — hollowed X=1472..1792, Y=448..1008 for Expanded Cistern Hall!)
@@ -1437,21 +1449,23 @@ def build() -> VMFMap:
     m.add_box((1504, 0, 0), (1520, 352, 448), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "MEDIEVAL/STONETRIM001A"}, label="ww_exit_b_curb_e")
     m.add_box((1360, 0, 0), (1504, 352, 256), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_ww_exit_b_floor")
     m.add_ramp((1360, 0, 256), (1504, 288, 384), ascend_toward="-y", material="MEDIEVAL/STONEWALL001A", slope_material="CONCRETE/STONESTAIR001", label="ww_exit_ramp_finale")
-    _add_stair_treads(detail, 1360, 0, 1504, 288, 256, 384, ascend_toward="-y", steps=8, label="ww_ramp_b_treads")
+    _add_stair_treads(detail, 1360, 0, 1504, 288, 256, 384, ascend_toward="-y", steps=8, skip_sides=("west", "east"), label="ww_ramp_b_treads")
     m.add_box((1360, 288, 400), (1504, 352, 448), material="CONCRETE/CONCRETEWALL011", label="ww_exit_b_lintel")
-    _add_areaportal(m, (1360, 312, 256), (1504, 328, 400), "ap_ww_finale_exit")
-    m.add_box((1520, 96, 0), (1856, 352, 384), material="CONCRETE/CONCRETEWALL011", label="gnd_vault_descent_base_e")
-    m.add_ramp((1520, 96, 384), (1856, 352, 448), ascend_toward="+y", material="CONCRETE/CONCRETEWALL011", slope_material="CONCRETE/CONCRETEFLOOR003", label="vault_approach_descent_ramp_e")
-    # East Quarry Terrace South Ramp Base (X=1856..2432, Y=96..352, Z=384)
-    m.add_box((1856, 96, 0), (2432, 352, 384), material="NATURE/ROCKWALL004", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_quarry_se_apron")
+    m.add_box((1520, 96, 0), (1792, 352, 384), material="CONCRETE/CONCRETEWALL011", label="gnd_vault_descent_base_e")
+    m.add_ramp((1520, 96, 384), (1792, 352, 448), ascend_toward="+y", material="CONCRETE/CONCRETEWALL011", slope_material="CONCRETE/CONCRETEFLOOR003", label="vault_approach_descent_ramp_e")
+    # East Quarry Terrace South Ramp Base (X=1792..2432, Y=96..352, Z=384 — flush to finale_north_gate_pier_e!)
+    m.add_box((1792, 96, 0), (2432, 352, 384), material="NATURE/ROCKWALL004", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_quarry_se_apron")
 
     # Sunken Hydroelectric Turbine Vault Chamber (X=768..2432, Y=-1280..96, Z=384)
-    # Cleanly split around Waterworks Exit Ramp B (X=1344..1520, Y=0..96), Tailrace Spillway (X=960..1344, Y=-768..-320) & Twin Recessed Bays!
+    # Cleanly split around Waterworks Exit Ramp B, Tailrace Spillway & RED Finale Spawn Floor (X=2016..2432, Y=-896..-288, Z=352..384)!
     m.add_box((768, -320, 0), (1344, 96, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_north_w")
     m.add_box((1344, -320, 0), (1520, 0, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_north_mid")
-    m.add_box((1520, -320, 0), (2432, 96, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_north_e")
+    m.add_box((1520, -320, 0), (2016, 96, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_north_e")
+    m.add_box((2016, -288, 0), (2432, 96, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_north_e_n")
     m.add_box((768, -944, 0), (960, -320, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_west")
-    m.add_box((1344, -944, 0), (2432, -320, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_east")
+    m.add_box((1344, -944, 0), (2016, -320, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_east")
+    m.add_box((2016, -944, 0), (2432, -896, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_east_s")
+    m.add_box((2016, -896, 0), (2432, -288, 352), material="CONCRETE/CONCRETEWALL011", label="gnd_finale_spawn_under")
     m.add_box((768, -1280, 0), (2432, -944, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_south")
     # Solid deck slab over the recessed turbine bays (Y=-944..-768, Z=352..384) sealing flush under the south gallery!
     m.add_box((960, -944, 352), (1344, -768, 384), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="gnd_finale_bay_deck")
@@ -1562,11 +1576,11 @@ def build() -> VMFMap:
     m.add_box((-2176, -1984, 128), (-2144, -1872, 288), material="WOOD/WOOD_WALL004", label="blu_init_exit_screen")
     m.add_prop("models/props_trainyard/awning001.mdl", (-2172, -1712, 304), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_trainyard/awning001.mdl", (-2368, -1988, 288), angles=(0, 270, 0), solid=0)
-    # BLU initial spawn interior props (clear of 72-HU spawn grid)
-    m.add_prop("models/props_2fort/chalkboard01.mdl", (-2368, -1476, 224), angles=(0, 270, 0), solid=0)
+    # BLU initial spawn interior props (chalkboard flush on West wall clear of resupply locker; fire extinguisher flush on South wall!)
+    m.add_prop("models/props_2fort/chalkboard01.mdl", (-2521, -1712, 224), angles=(0, 270, 0), solid=0)
     m.add_prop("models/props_gameplay/uniform_locker.mdl", (-2464, -1488, 128), angles=(0, 270, 0), solid=6)
     m.add_prop("models/props_2fort/coffeemachine.mdl", (-2256, -1496, 128), angles=(0, 270, 0), solid=0)
-    m.add_prop("models/props_2fort/fire_extinguisher.mdl", (-2224, -1936, 152), angles=(0, 90, 0), solid=0)
+    m.add_prop("models/props_2fort/fire_extinguisher.mdl", (-2224, -1946, 160), angles=(0, 0, 0), solid=0)
 
     # BLU Forward Spawn: Pump-House West Vestibule (Z=256, opens +X, unlocked on CP 2 cap!)
     blu_fwd = _add_spaced_spawn_room(
@@ -1605,8 +1619,8 @@ def build() -> VMFMap:
     )
     _add_gable_roof(m, 224, 32, 640, 480, 512, 72, ridge_axis="y", wall_mat="BRICK/WALL028", roof_mat="METAL/METALROOF005A", overhang=12, label="red_fwd_gable")
     m.add_prop("models/props_trainyard/awning001.mdl", (220, 256, 432), angles=(0, 180, 0), solid=0)
-    m.add_prop("models/props_hydro/wall_map.mdl", (604, 256, 336), angles=(0, 180, 0), solid=0)
-    m.add_prop("models/props_2fort/chalkboard01.mdl", (604, 128, 336), angles=(0, 180, 0), solid=0)
+    m.add_prop("models/props_hydro/wall_map.mdl", (606, 256, 356), angles=(0, 180, 0), solid=0)
+    m.add_prop("models/props_2fort/chalkboard01.mdl", (432, 71, 344), angles=(0, 0, 0), solid=0)
 
     # RED Finale Spawn: Turbine Vault Command (Z=384, DUAL SCREENED EXITS: -X behind brick baffle + -Y south overlook gallery!)
     red_finale = _add_spaced_spawn_room(
@@ -1666,8 +1680,8 @@ def build() -> VMFMap:
 
     # Overhead Grain-Mill Timber Chute Gatehouse (X=-1504..-1376, breaks BLU spawn -> Orchard sightline!)
     # South pier stops at Y=-2048 so BLU's South Exit apron (Y=-2304..-2048) has a wide open walkway East!
-    m.add_box((-1504, -2048, 128), (-1376, -1904, 416), material="WOOD/WOOD_BEAM01", label="z1_chute_pier_s")
-    m.add_box((-1504, -1552, 128), (-1376, -1408, 416), material="WOOD/WOOD_BEAM01", label="z1_chute_pier_n")
+    m.add_box((-1504, -2048, 128), (-1376, -1904, 384), material="WOOD/WOOD_BEAM01", label="z1_chute_pier_s")
+    m.add_box((-1504, -1552, 128), (-1376, -1408, 384), material="WOOD/WOOD_BEAM01", label="z1_chute_pier_n")
     m.add_box((-1520, -2048, 384), (-1360, -1408, 464), material="WOOD/WOOD_WALL004", label="z1_chute_span")
     _add_gable_roof(m, -1520, -2048, -1360, -1408, 464, 64, ridge_axis="y", wall_mat="WOOD/WOOD_WALL004", roof_mat="METAL/METALROOF006A", overhang=16, label="z1_chute_gable")
     _add_light_spot(m, (-1440, -1728, 368), pitch=-90.0, color="255 218 156 420")
@@ -1742,7 +1756,7 @@ def build() -> VMFMap:
     _add_roof_trusses(detail, -32, -800, 416, -352, 408, 40, axis="y", count=3, mat="WOOD/WOOD_BEAM01", label="cp1_barn_truss")
     for bx in (-68, 436):
         for by in (-836, -332):
-            detail.append(Brush.box((bx, by, 128), (bx + 20, by + 20, 448), material="WOOD/WOOD_BEAM01", label="cp1_barn_pil"))
+            detail.append(Brush.box((bx, by, 128), (bx + 20, by + 20, 448), material="WOOD/WOOD_BEAM01", face_materials={"top": "TOOLS/TOOLSNODRAW", "bottom": "TOOLS/TOOLSNODRAW"}, label="cp1_barn_pil"))
     _add_light_spot(m, (192, -576, 392), pitch=-90.0, color="255 215 152 460")
     m.add_light((192, -576, 352), color="210 226 248 240")
     m.add_prop("models/props_2fort/window004.mdl", (452, -704, 320), angles=(0, 0, 0), solid=0)
@@ -1750,9 +1764,10 @@ def build() -> VMFMap:
     m.add_prop("models/props_2fort/window004b.mdl", (192, -316, 352), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_2fort/chimney004.mdl", (384, -384, 464), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_2fort/weathervane001.mdl", (192, -576, 704), angles=(0, 0, 0), solid=0)
-    # Distinct CP 1 "A" Checkpoint Sign (`skin=0`) — mounted proud of eaves (`Y=-854`) with timber standoffs & zero gutter intrusion!
-    detail.append(Brush.box((144, -850, 408), (156, -832, 424), material="WOOD/WOOD_BEAM01", label="cp1_sign_bracket_w"))
-    detail.append(Brush.box((228, -850, 408), (240, -832, 424), material="WOOD/WOOD_BEAM01", label="cp1_sign_bracket_e"))
+    # Distinct CP 1 "A" Checkpoint Sign (`skin=0`) — mounted proud of eaves (`Y=-854`) with timber standoffs & backing rail!
+    detail.append(Brush.box((144, -842, 408), (156, -832, 424), material="WOOD/WOOD_BEAM01", label="cp1_sign_bracket_w"))
+    detail.append(Brush.box((228, -842, 408), (240, -832, 424), material="WOOD/WOOD_BEAM01", label="cp1_sign_bracket_e"))
+    detail.append(Brush.box((144, -850, 408), (240, -842, 424), material="WOOD/WOOD_BEAM01", label="cp1_sign_backer"))
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (192, -854, 416), angles=(0, 270, 0), solid=0, skin=0)
 
     # Contestable 2nd-Floor Hayloft & Balcony (Z=256 — BOTH ramps exact 1:2.25 = 288 run / 128 rise = 24.0 deg!)
@@ -1792,10 +1807,10 @@ def build() -> VMFMap:
 
     # Massive Stone Masonry Piers + Radial `func_detail` Arch Voussoirs across all 3 bays!
     for px0, px1, plbl in ((-928, -864, "pier_w"), (-672, -608, "pier_e")):
-        m.add_box((px0, -720, 0), (px1, -432, 176), material="MEDIEVAL/STONEWALL001A", label=f"aqueduct_{plbl}")
+        m.add_box((px0, -720, 0), (px1, -448, 176), material="MEDIEVAL/STONEWALL001A", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label=f"aqueduct_{plbl}")
         # Triangular stone cutwaters on upstream/downstream pier faces in func_detail
         detail.append(make_prism_brush([(px0, -720), (px1, -720), ((px0 + px1) * 0.5, -756)], 0, 144, side_mat="MEDIEVAL/STONETRIM001A", label=f"aq_{plbl}_cut_s"))
-        detail.append(make_prism_brush([(px0, -432), ((px0 + px1) * 0.5, -396), (px1, -432)], 0, 144, side_mat="MEDIEVAL/STONETRIM001A", label=f"aq_{plbl}_cut_n"))
+        detail.append(make_prism_brush([(px0, -448), ((px0 + px1) * 0.5, -412), (px1, -448)], 0, 144, side_mat="MEDIEVAL/STONETRIM001A", label=f"aq_{plbl}_cut_n"))
     # Radial stone arch voussoirs under center vault & flanking vaults (high clearance for creek walkers!)
     _add_stone_arch_voussoirs(detail, -768, -708, -444, 124, 96, 48, segments=7, mat="MEDIEVAL/STONETRIM001A", label="aq_vault_mid")
     _add_stone_arch_voussoirs(detail, -1040, -708, -444, 80, 108, 32, segments=5, mat="MEDIEVAL/STONETRIM001A", label="aq_vault_w")
@@ -1807,12 +1822,12 @@ def build() -> VMFMap:
     # Monumental Upper Stone Aqueduct Water Arcade (North Spandrel Y=-448..-384, Z=416..504)
     # Upgraded with stepped buttressed stone piers, visibly varied arch spans, carved parapet capstones & cascade cistern!
     for cx0, cx1, clbl in ((-1152, -1088, "arc_w"), (-928, -864, "arc_mw"), (-672, -608, "arc_me"), (-448, -384, "arc_e")):
-        m.add_box((cx0, -448, 0), (cx1, -384, 416), material="MEDIEVAL/STONEWALL001A", label=f"aqueduct_{clbl}_col")
-        detail.append(Brush.box((cx0 - 14, -460, 0), (cx1 + 14, -372, 64), material="MEDIEVAL/STONETRIM001A", label=f"aq_{clbl}_plinth"))
-        detail.append(Brush.box((cx0 - 8, -454, 64), (cx1 + 8, -378, 128), material="MEDIEVAL/STONEWALL001A", label=f"aq_{clbl}_step"))
-        detail.append(make_prism_brush([(cx0 + 8, -448), (cx1 - 8, -448), (cx1 - 16, -478), (cx0 + 16, -478)], 0, 288, side_mat="MEDIEVAL/STONEWALL001A", top_mat="MEDIEVAL/STONETRIM001A", label=f"aq_{clbl}_but_s"))
-        detail.append(make_prism_brush([(cx0 + 8, -384), (cx0 + 16, -354), (cx1 - 16, -354), (cx1 - 8, -384)], 0, 288, side_mat="MEDIEVAL/STONEWALL001A", top_mat="MEDIEVAL/STONETRIM001A", label=f"aq_{clbl}_but_n"))
-        detail.append(Brush.box((cx0 - 14, -458, 380), (cx1 + 14, -374, 416), material="MEDIEVAL/STONETRIM001A", label=f"aq_{clbl}_cap"))
+        m.add_box((cx0, -448, 0), (cx1, -384, 416), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "TOOLS/TOOLSNODRAW", "bottom": "TOOLS/TOOLSNODRAW"}, label=f"aqueduct_{clbl}_col")
+        detail.append(Brush.box((cx0 - 14, -460, 0), (cx1 + 14, -372, 64), material="MEDIEVAL/STONETRIM001A", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label=f"aq_{clbl}_plinth"))
+        detail.append(Brush.box((cx0 - 8, -454, 64), (cx1 + 8, -378, 128), material="MEDIEVAL/STONEWALL001A", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label=f"aq_{clbl}_step"))
+        detail.append(make_prism_brush([(cx0 + 8, -450), (cx1 - 8, -450), (cx1 - 16, -478), (cx0 + 16, -478)], 0, 288, side_mat="MEDIEVAL/STONEWALL001A", top_mat="MEDIEVAL/STONETRIM001A", label=f"aq_{clbl}_but_s"))
+        detail.append(make_prism_brush([(cx0 + 8, -382), (cx0 + 16, -354), (cx1 - 16, -354), (cx1 - 8, -382)], 0, 288, side_mat="MEDIEVAL/STONEWALL001A", top_mat="MEDIEVAL/STONETRIM001A", label=f"aq_{clbl}_but_n"))
+        detail.append(Brush.box((cx0 - 14, -458, 380), (cx1 + 14, -374, 416), material="MEDIEVAL/STONETRIM001A", face_materials={"top": "TOOLS/TOOLSNODRAW"}, label=f"aq_{clbl}_cap"))
     # Visibly varied arch spans: wide grand central arch (half_span=104, rise=72) flanked by narrower twin side arches!
     _add_stone_arch_voussoirs(detail, -768, -450, -382, 336, 104, 72, segments=9, mat="MEDIEVAL/STONETRIM001A", label="aq_upper_mid")
     _add_stone_arch_voussoirs(detail, -1008, -448, -384, 348, 76, 56, segments=5, mat="MEDIEVAL/STONETRIM001A", label="aq_upper_w")
@@ -1830,7 +1845,7 @@ def build() -> VMFMap:
     _add_playerclip_cap(m, -1152, -456, -384, -376, 504, SKY_Z, label="aqueduct_flume_clip")
 
     # Stepped Stone Aqueduct Cascade Cistern Tower at (-1120, -416) receiving the West Diagonal Aqueduct (Z=544 -> Z=440!)
-    m.add_box((-1168, -464, 416), (-1072, -368, 604), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "MEDIEVAL/STONETRIM001A"}, label="aq_cascade_cistern")
+    m.add_box((-1164, -464, 440), (-1072, -368, 604), material="MEDIEVAL/STONEWALL001A", face_materials={"top": "MEDIEVAL/STONETRIM001A", "bottom": "TOOLS/TOOLSNODRAW"}, label="aq_cascade_cistern")
     detail.append(Brush.box((-1180, -476, 588), (-1060, -356, 612), material="MEDIEVAL/STONETRIM001A", label="aq_cascade_cornice"))
     m.add_box((-1072, -440, 464), (-1058, -392, 560), material="TOOLS/TOOLSNODRAW", face_materials={"east": "WATER/WATERFALL"}, label="aq_cascade_wf")
     _add_playerclip_cap(m, -1180, -476, -1060, -356, 612, SKY_Z, label="aq_cascade_clip")
@@ -1937,14 +1952,14 @@ def build() -> VMFMap:
         -1152,
         320,
         128,
-        256,
+        240,
         wall_mat="MEDIEVAL/STONEWALL001A",
         roof_mat="WOOD/WOOD_FLOOR002",
         floor_mat="CONCRETE/CONCRETEFLOOR003",
         trim_mat="WOOD/WOOD_BEAM01",
         door_sides=("west", "north"),
         door_width=128,
-        door_height=120,
+        door_height=112,
         roof_deck=True,
         clip_roof=False,
         light_color="252 224 180 380",
@@ -1968,7 +1983,7 @@ def build() -> VMFMap:
     m.add_light((-1248, 168, 344), color="210 226 244 200")
     m.add_prop("models/props_lights/light_fluorescent_farm.mdl", (-1248, 168, 398), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_2fort/window004.mdl", (-1248, 12, 332), angles=(0, 270, 0), solid=0)
-    m.add_prop("models/props_2fort/chalkboard01.mdl", (-1172, 168, 328), angles=(0, 180, 0), solid=0)
+    m.add_prop("models/props_2fort/chalkboard01.mdl", (-1175, 168, 328), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_mining/computer_industrial01.mdl", (-1196, 80, 256), angles=(0, 180, 0), solid=6)
     m.add_prop("models/props_forest/chimney01.mdl", (-1200, 80, 416), angles=(0, 0, 0), solid=0)
     m.add_pickup("health_small", (-1248, 208, 256))
@@ -1997,7 +2012,7 @@ def build() -> VMFMap:
         label="z2_extraction_shed",
     )
     # Stone masonry wainscot plinth + upper timber ore-hopper loft crowning the Extraction Shed (Z=304..392)
-    detail.append(Brush.box((-1668, 236, 128), (-1436, 244, 184), material="MEDIEVAL/STONEWALL001A", label="z2_ext_plinth_s"))
+    detail.append(Brush.box((-1668, 236, 128), (-1436, 244, 184), material="MEDIEVAL/STONEWALL001A", face_materials={"bottom": "TOOLS/TOOLSNODRAW"}, label="z2_ext_plinth_s"))
     _add_roof_trusses(detail, -1648, 256, -1456, 368, 260, 28, axis="x", count=2, mat="WOOD/WOOD_BEAM01", label="z2_ext_truss")
     m.add_box((-1624, 256, 304), (-1480, 368, 392), material="WOOD/WOOD_WALL007", face_materials={"top": "METAL/METALROOF008A"}, label="z2_extraction_hopper")
     _add_gable_roof(m, -1624, 256, -1480, 368, 392, 48, ridge_axis="x", wall_mat="WOOD/WOOD_WALL007", roof_mat="METAL/METALROOF008A", overhang=12, label="z2_extraction_gable")
@@ -2075,9 +2090,10 @@ def build() -> VMFMap:
     m.add_box((-1808, 1008, 624), (16, 1920, 648), material="METAL/IBEAM001", face_materials={"top": "METAL/METALROOF006A"}, label="pumphouse_roof_slab")
     _add_gable_roof(m, -1792, 1008, 0, 1920, 648, 96, ridge_axis="x", wall_mat="CONCRETE/CONCRETEWALL015", roof_mat="METAL/METALROOF006A", overhang=16, label="pumphouse_gable")
     _add_roof_trusses(detail, -1744, 1056, -48, 1872, 568, 52, axis="x", count=5, mat="METAL/IBEAM001", label="ph_roof_truss")
-    # Single Prominent CP 3 "C" Primary Checkpoint Sign (`skin=2`) facing WEST inside Pump-House -> >= 85% visible over final 1,500 HU!
-    detail.append(Brush.box((-196, 1552, 560), (-184, 1564, 624), material="METAL/IBEAM001", label="cp3_sign_hanger_s"))
-    detail.append(Brush.box((-196, 1636, 560), (-184, 1648, 624), material="METAL/IBEAM001", label="cp3_sign_hanger_n"))
+    # Single Prominent CP 3 "C" Primary Checkpoint Sign (`skin=2`) facing WEST inside Pump-House -> mounted on steel hanger frame!
+    detail.append(Brush.box((-190, 1552, 560), (-180, 1564, 624), material="METAL/IBEAM001", label="cp3_sign_hanger_s"))
+    detail.append(Brush.box((-190, 1636, 560), (-180, 1648, 624), material="METAL/IBEAM001", label="cp3_sign_hanger_n"))
+    detail.append(Brush.box((-190, 1552, 532), (-180, 1648, 560), material="METAL/IBEAM001", label="cp3_sign_crossbar"))
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-192, 1600, 536), angles=(0, 180, 0), solid=0, skin=2)
 
     # STAGGERED HYDRO-GENERATOR MASONRY CORES flanking the 30.5-deg Pump-House Diagonal S-Sweep
@@ -2090,8 +2106,8 @@ def build() -> VMFMap:
     )
     _add_playerclip_cap(m, -480, 1184, -160, 1440, 416, 624, label="pumphouse_hydro_core_clip")
     _add_playerclip_cap(m, -1344, 1488, -1024, 1712, 432, 624, label="pumphouse_hydro_core_nw_clip")
-    detail.append(Brush.box((-488, 1232, 384), (-152, 1392, 416), material="METAL/IBEAM001", label="ph_core_collar"))
-    detail.append(Brush.box((-1352, 1536, 400), (-1016, 1664, 432), material="METAL/IBEAM001", label="ph_core_nw_collar"))
+    detail.append(Brush.box((-488, 1232, 384), (-152, 1392, 412), material="METAL/IBEAM001", label="ph_core_collar"))
+    detail.append(Brush.box((-1352, 1536, 400), (-1016, 1664, 428), material="METAL/IBEAM001", label="ph_core_nw_collar"))
     # Inhabited Walkable Pump-House East Valve-Shack (replaces blank door2 baffle -> walkable flank room!)
     _add_walkable_building(
         m,
@@ -2204,7 +2220,7 @@ def build() -> VMFMap:
     # Upper Brick Ore-Crusher Clerestory Tower atop the walkable hall (Z=640..816)
     m.add_box((1504, 1456, 640), (1792, 1808, 816), material="BRICK/WALL029", face_materials={"top": "METAL/METALROOF005A"}, label="quarry_crusher_clerestory")
     _add_gable_roof(m, 1504, 1456, 1792, 1808, 816, 64, ridge_axis="y", wall_mat="BRICK/WALL029", roof_mat="METAL/METALROOF005A", overhang=16, label="quarry_crusher_gable")
-    m.add_prop("models/props_2fort/chimney006.mdl", (1664, 1664, 864), angles=(0, 0, 0), solid=0)
+    m.add_prop("models/props_2fort/chimney006.mdl", (1648, 1664, 880), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_2fort/window004c.mdl", (1468, 1504, 544), angles=(0, 180, 0), solid=0)
     m.add_prop("models/props_2fort/window004d.mdl", (1468, 1728, 544), angles=(0, 180, 0), solid=0)
     m.add_prop("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (1468, 1616, 600), angles=(0, 180, 0), solid=0)
@@ -2236,14 +2252,14 @@ def build() -> VMFMap:
     m.add_pickup("health_small", (1144, 968, 448))
 
     # MONUMENTAL GRAND DIAGONAL QUARRY & FINALE-HEADWORKS AQUEDUCT (39 deg across Switchback & Quarry -> 24 deg into Turbine Vault!)
-    # Span B1: Switchback Gatehouse (64, 1760) -> Vault Gatehouse East Pier (1840, 320), Z_flume=720, varied arch spans!
-    # Piers verified 100% clear of Switchback ramp, Waterworks Exit Stair A, Diag 4A & Diag 4B!
+    # Span B1: Switchback Gatehouse (64, 1760) -> Vault Gatehouse East Pier (1804, 349), Z_flume=720, varied arch spans!
+    # Terminates cleanly against `finale_north_gate_pier_e` with no duplicate shared junction pier!
     aq_overlay_anchors.extend(
         _add_diagonal_aqueduct_span(
             m,
             detail,
             (64.0, 1760.0),
-            (1840.0, 320.0),
+            (1804.0, 349.0),
             z_flume=720.0,
             half_width=52.0,
             piers=[
@@ -2253,26 +2269,25 @@ def build() -> VMFMap:
                 (0.58, 640.0),  # Anchors onto Quarry Control Annex roof pier!
                 (0.66, 448.0),
                 (0.87, 448.0),  # 225 HU clear SE of Diag 4B -> 480 HU heroic grand arch over Diag 4B!
-                (1.00, 384.0),  # Joins Finale Vault Gatehouse East Pier!
             ],
-            arch_rises=[104.0, 76.0, 88.0, 52.0, 108.0, 68.0],
+            arch_rises=[104.0, 76.0, 88.0, 52.0, 108.0],
             spillways=[(0.48, -1.0, 448.0)],
             overlay_pier_sides={1: (1.0,), 4: (-1.0,), 5: (-1.0, 1.0)},
             label="quarry_diag_aq",
         )
     )
-    # Span B2: Finale Vault Headworks Diagonal Aqueduct (1840, 320) -> (1344, -796), feeding the Upper Dam Spillway Trough!
+    # Span B2: Finale Vault Headworks Diagonal Aqueduct (1826, 288) -> (1358, -760), feeding the Upper Dam Spillway Trough!
     aq_overlay_anchors.extend(
         _add_diagonal_aqueduct_span(
             m,
             detail,
-            (1840.0, 320.0),
-            (1344.0, -796.0),
+            (1826.0, 288.0),
+            (1358.0, -760.0),
             z_flume=720.0,
             half_width=48.0,
-            piers=[(0.00, 384.0), (0.34, 384.0), (0.68, 384.0), (1.00, 384.0)],
-            arch_rises=[84.0, 96.0, 80.0],
-            overlay_pier_sides={1: (-1.0, 1.0), 2: (-1.0, 1.0)},
+            piers=[(0.33, 384.0), (0.67, 384.0)],
+            arch_rises=[96.0],
+            overlay_pier_sides={0: (-1.0, 1.0), 1: (-1.0, 1.0)},
             label="finale_diag_aq",
         )
     )
@@ -2285,10 +2300,11 @@ def build() -> VMFMap:
     m.add_box((2176, 352, 448), (2432, 448, 576), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR002"}, label="quarry_east_terrace_se_fill")
     m.add_ramp((1920, 1344, 448), (2176, 1632, 576), ascend_toward="-y", material="CONCRETE/CONCRETEWALL011", slope_material="CONCRETE/CONCRETEFLOOR002", label="quarry_terrace_ramp_n")
     _add_stair_treads(detail, 1920, 1344, 2176, 1632, 448, 576, ascend_toward="-y", steps=8, trim_mat="CONCRETE/CONCRETEWALL011", label="q_tn")
-    # South ramp connects East Terrace Z=576 cleanly down to Z=448 bench (Y=160..448, resting on Z=448 apron!)
-    m.add_box((1920, 160, 384), (2432, 448, 448), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR002"}, label="quarry_terrace_s_base")
+    # South ramp connects East Terrace Z=576 cleanly down to Z=448 bench (split around gnd_quarry_road_e & finale_north_gate_wing_e -> zero overlap!)
+    m.add_box((1920, 160, 384), (2160, 352, 448), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR002"}, label="quarry_terrace_s_base")
+    m.add_box((2160, 160, 384), (2432, 288, 448), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR002"}, label="quarry_terrace_s_base_e")
     m.add_ramp((1920, 160, 448), (2176, 448, 576), ascend_toward="+y", material="CONCRETE/CONCRETEWALL011", slope_material="CONCRETE/CONCRETEFLOOR002", label="quarry_terrace_ramp_s")
-    _add_stair_treads(detail, 1920, 160, 2176, 448, 448, 576, ascend_toward="+y", steps=8, trim_mat="CONCRETE/CONCRETEWALL011", label="q_ts")
+    _add_stair_treads(detail, 1920, 160, 2176, 448, 448, 576, ascend_toward="+y", steps=8, trim_mat="CONCRETE/CONCRETEWALL011", skip_sides=("east",), label="q_ts")
     # Gentle 1:3 step ramp from Z=384 finale east apron up to Z=448 south terrace landing (X=1920..2176, Y=-32..160!)
     m.add_ramp((1920, -32, 384), (2176, 160, 448), ascend_toward="+y", material="CONCRETE/CONCRETEWALL011", slope_material="CONCRETE/CONCRETEFLOOR003", label="quarry_terrace_step_s")
     for ry in (512, 640, 768, 896, 1024, 1152, 1280):
@@ -2341,22 +2357,18 @@ def build() -> VMFMap:
     m.add_pickup("health_small", (896, 1792, 448))
     m.add_pickup("ammo_small", (1024, 1792, 448))
 
-    # Full-Span RED Brick Turbine Vault Gatehouse Wall (jambs seated to Z=416 flush into sloped ramp -> 100% watertight area split!)
+    # Full-Span RED Brick Turbine Vault Gatehouse Wall (seated cleanly on top of Z=448 ramp/lintel -> zero brush overlap!)
     m.add_wall_with_opening((768, 288, 416), (960, 352, 768), axis="x", opening_center=848, opening_width=144, opening_height=176, material="BRICK/WALL029", label="finale_north_gate_w")
     m.add_wall_with_opening((960, 288, 416), (1344, 352, 768), axis="x", opening_center=1152, opening_width=320, opening_height=288, material="BRICK/WALL029", label="finale_north_gatehouse")
-    # East wing has solid eye-height parapet (Z=416..544, blocks ground sniping!) + open upper clerestory bay (Z=544..720) framing Turbine Gantry & CP 4 sign!
-    m.add_box((1344, 288, 416), (1792, 352, 544), material="BRICK/WALL029", label="finale_north_gate_parapet_e")
+    # East wing has solid eye-height parapet (Z=448..544, plus ramp-skirt Z=432..448 inset from Y=352) + open upper clerestory bay (Z=544..720)!
+    m.add_box((1344, 288, 448), (1792, 352, 544), material="BRICK/WALL029", label="finale_north_gate_parapet_e")
+    m.add_box((1520, 288, 432), (1792, 344, 448), material="BRICK/WALL029", label="finale_north_gate_parapet_skirt")
     m.add_box((1344, 288, 720), (1792, 352, 768), material="BRICK/WALL029", label="finale_north_gate_lintel_e")
     m.add_box((1648, 288, 544), (1792, 352, 720), material="BRICK/WALL029", label="finale_north_gate_jamb_e")
     _add_playerclip_cap(m, 1344, 288, 1648, 352, 544, 720, label="finale_north_gate_clerestory_clip")
     m.add_box((1792, 288, 384), (1904, 352, 776), material="BRICK/WALL029", label="finale_north_gate_pier_e")
     m.add_box((1904, 288, 688), (2160, 352, 768), material="BRICK/WALL029", label="finale_north_gate_hdr_e")
     m.add_box((2160, 288, 384), (2432, 352, 768), material="BRICK/WALL029", label="finale_north_gate_wing_e")
-    # Seal all 4 upper Vault Gatehouse openings with active `func_areaportal`s (bottom extended to Z=384 so they seat flush into sloped ramp!)
-    _add_areaportal(m, (776, 312, 384), (920, 328, 592), "ap_vault_gate_w")
-    _add_areaportal(m, (992, 312, 384), (1312, 328, 704), "ap_vault_gate_main")
-    _add_areaportal(m, (1344, 312, 544), (1648, 328, 720), "ap_vault_gate_clerestory")
-    _add_areaportal(m, (1904, 312, 384), (2160, 328, 688), "ap_vault_gate_east")
     _add_playerclip_cap(m, 768, 288, 2432, 352, 776, SKY_Z, label="finale_north_gate_clip")
     m.add_prop("models/props_2fort/window004d.mdl", (1720, 356, 624), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_2fort/window004d.mdl", (1720, 284, 624), angles=(0, 270, 0), solid=0)
@@ -2370,12 +2382,13 @@ def build() -> VMFMap:
     m.add_box((960, -944, 128), (996, -768, 352), material="CONCRETE/CONCRETEWALL011", label="turbine_bay_wall_w")
     m.add_box((1108, -944, 128), (1196, -768, 352), material="CONCRETE/CONCRETEWALL011", label="turbine_bay_pier_mid")
     m.add_box((1308, -944, 128), (1344, -768, 352), material="CONCRETE/CONCRETEWALL011", label="turbine_bay_wall_e")
-    # MONUMENTAL UPPER AQUEDUCT HEADWALL & SPILLWAY BAYS (Z=352..776, clearly visible from Quarry Gatehouse approach!)
+    # MONUMENTAL UPPER AQUEDUCT HEADWALL & SPILLWAY BAYS (Z=384..776, seated cleanly atop gnd_finale_bay_deck!)
     # Recessed upper spillway bays (`X=996..1108` & `X=1196..1308`, `Z=384..616`) with RED steel hoist guides + crowning aqueduct water trough (`Z=696..776`)!
-    m.add_box((944, -928, 352), (996, -768, 704), material="MEDIEVAL/STONEWALL001A", label="turbine_upper_pier_w")
-    m.add_box((1108, -928, 352), (1196, -768, 704), material="MEDIEVAL/STONEWALL001A", label="turbine_upper_pier_mid")
-    m.add_box((1308, -928, 352), (1360, -768, 704), material="MEDIEVAL/STONEWALL001A", label="turbine_upper_pier_e")
-    m.add_box((996, -928, 352), (1308, -888, 704), material="CONCRETE/CONCRETEWALL011", label="turbine_upper_backwall")
+    m.add_box((944, -928, 384), (996, -768, 696), material="MEDIEVAL/STONEWALL001A", label="turbine_upper_pier_w")
+    m.add_box((1108, -928, 384), (1196, -768, 696), material="MEDIEVAL/STONEWALL001A", label="turbine_upper_pier_mid")
+    m.add_box((1308, -928, 384), (1360, -768, 696), material="MEDIEVAL/STONEWALL001A", label="turbine_upper_pier_e")
+    m.add_box((996, -928, 384), (1108, -888, 696), material="CONCRETE/CONCRETEWALL011", label="turbine_upper_backwall_w")
+    m.add_box((1196, -928, 384), (1308, -888, 696), material="CONCRETE/CONCRETEWALL011", label="turbine_upper_backwall_e")
     # Upper Dam Headwall Aqueduct Delivery Trough (`Z=704..776`, continuous with `finale_diag_aq` water level!)
     m.add_box((944, -928, 696), (1360, -760, 720), material="MEDIEVAL/STONETRIM001A", label="turbine_headwall_flume_bed")
     m.add_box((944, -776, 720), (1360, -760, 772), material="MEDIEVAL/STONEWALL001A", label="turbine_headwall_flume_n")
@@ -2384,11 +2397,11 @@ def build() -> VMFMap:
     _add_playerclip_cap(m, 944, -928, 1360, -760, 772, SKY_Z, label="turbine_headwall_clip")
     # Heavy RED steel sluice hoist guide frames & vertical rack-and-pinion gear towers rising visibly on the dam face!
     for px0, px1, plbl in ((996, 1108, "penstock_w"), (1196, 1308, "penstock_e")):
-        detail.append(Brush.box((px0 - 10, -772, 352), (px0 + 4, -756, 720), material="COALMINES/RED_BEAM1", label=f"{plbl}_guide_w"))
-        detail.append(Brush.box((px1 - 4, -772, 352), (px1 + 10, -756, 720), material="COALMINES/RED_BEAM1", label=f"{plbl}_guide_e"))
-        detail.append(Brush.box((px0 - 10, -776, 588), (px1 + 10, -756, 624), material="COALMINES/RED_BEAM1", label=f"{plbl}_hoist_hdr"))
+        detail.append(Brush.box((px0 - 10, -772, 364), (px0 + 4, -756, 696), material="COALMINES/RED_BEAM1", label=f"{plbl}_guide_w"))
+        detail.append(Brush.box((px1 - 4, -772, 364), (px1 + 10, -756, 696), material="COALMINES/RED_BEAM1", label=f"{plbl}_guide_e"))
+        detail.append(Brush.box((px0 - 12, -776, 588), (px1 + 12, -752, 624), material="COALMINES/RED_BEAM1", label=f"{plbl}_hoist_hdr"))
         detail.append(Brush.box(((px0 + px1) * 0.5 - 10, -784, 624), ((px0 + px1) * 0.5 + 10, -764, 832), material="METAL/IBEAM001", label=f"{plbl}_rack_rod"))
-        detail.append(Brush.box((px0 - 8, -776, 340), (px1 + 8, -760, 364), material="METAL/IBEAM001", label=f"{plbl}_lintel"))
+        detail.append(Brush.box((px0 - 8, -776, 340), (px1 + 8, -754, 364), material="METAL/IBEAM001", label=f"{plbl}_lintel"))
     # Twin High-Head Penstock Waterfalls recessed behind BOTH lower & upper sluice gates (unveiled dramatically on capture!)
     m.add_box((1004, -940, 152), (1100, -920, 348), material="TOOLS/TOOLSNODRAW", face_materials={"north": "WATER/WATERFALL"}, label="turbine_pit_wf_w")
     m.add_box((1204, -940, 152), (1300, -920, 348), material="TOOLS/TOOLSNODRAW", face_materials={"north": "WATER/WATERFALL"}, label="turbine_pit_wf_e")
@@ -2428,7 +2441,10 @@ def build() -> VMFMap:
     m.add_box((1360, -576, 384), (1408, -512, 816), material="COALMINES/RED_BEAM1", label="turbine_crane_col_e")
     m.add_box((896, -576, 768), (1408, -512, 824), material="COALMINES/RED_BEAM1", label="turbine_crane_beam")
     _add_playerclip_cap(m, 896, -576, 1408, -512, 824, SKY_Z, label="turbine_crane_clip")
-    # High-visibility Primary CP 4 RED Cart Sign (`skin=3`) mounted cleanly on Turbine Crane Gantry -> readable through Gatehouse clerestory!
+    # High-visibility Primary CP 4 RED Cart Sign (`skin=3`) hung from Turbine Crane Gantry via steel mounting frame!
+    detail.append(Brush.box((1104, -514, 720), (1116, -506, 768), material="METAL/IBEAM001", label="cp4_sign_hanger_w"))
+    detail.append(Brush.box((1188, -514, 720), (1200, -506, 768), material="METAL/IBEAM001", label="cp4_sign_hanger_e"))
+    detail.append(Brush.box((1104, -514, 704), (1200, -506, 720), material="METAL/IBEAM001", label="cp4_sign_crossbar"))
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (1152, -504, 712), angles=(0, 90, 0), solid=0, skin=3)
     m.add_prop("models/props_trainyard/crane_box001.mdl", (1296, -544, 736), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_mining/cranehook001.mdl", (1296, -544, 656), angles=(0, 0, 0), solid=0)
@@ -2466,8 +2482,8 @@ def build() -> VMFMap:
     m.add_prop("models/props_2fort/window004d.mdl", (1152, -1148, 888), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_2fort/window004c.mdl", (1304, -1148, 888), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_2fort/chimney006.mdl", (1152, -1216, 1088), angles=(0, 0, 0), solid=0)
-    # Taller RED Brick & Timber Monitor Cupola crowning RED Finale Spawn (`X=2096..2352, Z=640..848`) for unmistakable compound silhouette!
-    m.add_box((2096, -752, 640), (2352, -432, 832), material="COALMINES/RED_WALL2_MIDDLE", face_materials={"top": "METAL/METALROOF005A"}, label="red_finale_cupola")
+    # Taller RED Brick & Timber Monitor Cupola crowning RED Finale Spawn (`X=2096..2352, Z=672..832`) — bottom recessed inside gable with nodraw!
+    m.add_box((2096, -752, 672), (2352, -432, 832), material="COALMINES/RED_WALL2_MIDDLE", face_materials={"top": "METAL/METALROOF005A", "bottom": "TOOLS/TOOLSNODRAW"}, label="red_finale_cupola")
     _add_gable_roof(m, 2096, -752, 2352, -432, 832, 64, ridge_axis="y", wall_mat="BRICK/WALL029", roof_mat="METAL/METALROOF005A", overhang=16, label="red_finale_cupola_gable")
     m.add_prop("models/props_2fort/window004c.mdl", (2092, -592, 744), angles=(0, 180, 0), solid=0)
     _add_light_spot(m, (1152, -1088, 680), pitch=-80.0, yaw=90.0, color="255 212 156 400")
@@ -2627,26 +2643,26 @@ def build() -> VMFMap:
     for dx in range(-1120, -384, 64):
         detail.append(Brush.box((dx, -712, 168), (dx + 24, -700, 184), material="MEDIEVAL/STONETRIM001A", label=f"aq_dent_s_{dx}"))
         detail.append(Brush.box((dx, -452, 404), (dx + 24, -440, 420), material="MEDIEVAL/STONETRIM001A", label=f"aq_dent_n_{dx}"))
-    # 4) Turbine Vault overhead crane cross-trusses (raised to Z=768..824!) & angled chamber wall pilasters
+    # 4) Turbine Vault overhead crane cross-trusses (protruding 4 HU proud of beam -> zero coplanar Z-fighting!) & angled chamber wall pilasters
     for tx in (944, 1048, 1152, 1256, 1360):
-        detail.append(Brush.box((tx - 8, -576, 768), (tx + 8, -512, 824), material="METAL/IBEAM001", label=f"crane_rib_{tx}"))
+        detail.append(Brush.box((tx - 8, -580, 764), (tx + 8, -508, 828), material="METAL/IBEAM001", label=f"crane_rib_{tx}"))
     for vx in (896, 1152, 1408, 1664, 1920, 2176):
         detail.append(make_prism_brush([(vx - 24, -1216), (vx + 24, -1216), (vx + 16, -1180), (vx - 16, -1180)], 512, 784, side_mat="BRICK/WALL028", top_mat="METAL/METALROOF005A", label=f"vault_pil_{vx}"))
-    # 5) Pump-House steel wall pilasters & overhead pipe brackets (Y=1056..1872)
+    # 5) Pump-House steel wall pilasters & overhead pipe brackets (Y=1056..1872, nodraw hidden back/top/bottom!)
     for px in range(-1664, -64, 192):
-        detail.append(Brush.box((px - 12, 1852, 256), (px + 12, 1872, 624), material="METAL/IBEAM001", label=f"ph_wpil_n_{px}"))
-        detail.append(Brush.box((px - 12, 1056, 256), (px + 12, 1076, 624), material="METAL/IBEAM001", label=f"ph_wpil_s_{px}"))
-    # 6) Quarry Switchback Gatehouse stone corbels & arch trim
-    detail.append(Brush.box((56, 1440, 528), (136, 1744, 548), material="MEDIEVAL/STONETRIM001A", label="qgate_corb_main"))
-    detail.append(Brush.box((56, 1776, 432), (136, 1920, 452), material="MEDIEVAL/STONETRIM001A", label="qgate_corb_flank"))
+        detail.append(Brush.box((px - 12, 1852, 256), (px + 12, 1872, 624), material="METAL/IBEAM001", face_materials={"north": "TOOLS/TOOLSNODRAW", "top": "TOOLS/TOOLSNODRAW", "bottom": "TOOLS/TOOLSNODRAW"}, label=f"ph_wpil_n_{px}"))
+        detail.append(Brush.box((px - 12, 1056, 256), (px + 12, 1076, 624), material="METAL/IBEAM001", face_materials={"south": "TOOLS/TOOLSNODRAW", "top": "TOOLS/TOOLSNODRAW", "bottom": "TOOLS/TOOLSNODRAW"}, label=f"ph_wpil_s_{px}"))
+    # 6) Quarry Switchback Gatehouse stone corbels & arch trim (nodraw hidden north/south faces!)
+    detail.append(Brush.box((56, 1440, 528), (136, 1744, 548), material="MEDIEVAL/STONETRIM001A", face_materials={"north": "TOOLS/TOOLSNODRAW", "south": "TOOLS/TOOLSNODRAW"}, label="qgate_corb_main"))
+    detail.append(Brush.box((56, 1776, 432), (136, 1920, 452), material="MEDIEVAL/STONETRIM001A", face_materials={"north": "TOOLS/TOOLSNODRAW", "south": "TOOLS/TOOLSNODRAW"}, label="qgate_corb_flank"))
     # 7) Exposed interior timber beams in BLU & RED spawn buildings + Quarry timber cribbing & stone pier plinths
     _add_roof_trusses(detail, -2528, -1952, -2208, -1472, 336, 16, axis="y", count=3, mat="WOOD/WOOD_BEAM01", label="blu_init_beams")
     _add_roof_trusses(detail, 2048, -864, 2400, -320, 592, 16, axis="y", count=3, mat="METAL/IBEAM001", label="red_fin_beams")
     # 8) Quarry timber retaining crib posts along East Terrace & North Quarry Flank
     for qy in range(480, 1344, 128):
-        detail.append(Brush.box((1904, qy - 12, 448), (1920, qy + 12, 576), material="WOOD/WOOD_BEAM01", label=f"q_crib_{qy}"))
-    for qx in range(128, 832, 128):
-        detail.append(Brush.box((qx - 12, 1732, 320), (qx + 12, 1744, 592), material="METAL/IBEAM001", label=f"q_div_rib_{qx}"))
+        detail.append(Brush.box((1904, qy - 12, 448), (1920, qy + 12, 576), material="WOOD/WOOD_BEAM01", face_materials={"east": "TOOLS/TOOLSNODRAW", "bottom": "TOOLS/TOOLSNODRAW"}, label=f"q_crib_{qy}"))
+    for qx in range(256, 832, 128):
+        detail.append(Brush.box((qx - 12, 1732, 320), (qx + 12, 1744, 592), material="METAL/IBEAM001", face_materials={"north": "TOOLS/TOOLSNODRAW"}, label=f"q_div_rib_{qx}"))
     # 9) Barn & Tollhouse exterior gable bargeboards & timber knee braces
     for by in range(-768, -320, 128):
         detail.append(Brush.box((448, by - 8, 224), (472, by + 8, 240), material="WOOD/WOOD_BEAM01", label=f"barn_knee_{by}"))
@@ -2665,11 +2681,11 @@ def build() -> VMFMap:
     #     Defined before outdoor props so every tree/rock/prop grounds flush!
     # ==================================================================
     def _mound_fn(amp: float, freq: float = 0.0085, phase: float = 0.7):
-        """Strictly non-negative rolling hill height_fn (0..amp HU) -> 0% buried inside ground brushes!"""
+        """Strictly non-negative rolling hill height_fn (0..amp HU) with high interior clearance over recessed base!"""
         def _fn(x: float, y: float) -> float:
             w1 = 0.5 + 0.5 * math.sin(x * freq + phase) * math.cos(y * freq * 1.15 - phase * 0.5)
             w2 = 0.5 + 0.5 * math.cos((x - y) * freq * 0.65 + phase)
-            return amp * (0.18 + 0.82 * (0.62 * w1 + 0.38 * w2))
+            return amp * (0.26 + 0.74 * (0.62 * w1 + 0.38 * w2))
         return _fn
 
     def _blend_alpha(freq: float = 0.0075):
@@ -2712,10 +2728,15 @@ def build() -> VMFMap:
     ]
     _disp_evals = []
     for mins, maxs, nx, ny, mat, amp, freq, phase, lbl in disp_sheets:
-        hfn = _mound_fn(amp, freq, phase)
+        # Recess horizontal ground/ridge displacements 4 HU below solid ground brush top (zero feathered-edge Z-fighting!)
+        # Creek shoals (maxs[2] <= 16) are already 4 HU above Z=0 creek floor and do not need recessing.
+        z_recess = 4.0 if maxs[2] > 16.0 else 0.0
+        eff_mins = (mins[0], mins[1], mins[2] - z_recess)
+        eff_maxs = (maxs[0], maxs[1], maxs[2] - z_recess)
+        hfn = _mound_fn(amp + z_recess, freq, phase)
         m.add_displacement_sheet(
-            mins,
-            maxs,
+            eff_mins,
+            eff_maxs,
             mat,
             nx=nx,
             ny=ny,
@@ -2726,15 +2747,15 @@ def build() -> VMFMap:
             power=3,
             label=lbl,
         )
-        _disp_evals.append((mins, maxs, hfn, 0.14))
+        _disp_evals.append((eff_mins, eff_maxs, maxs[2], hfn, 0.14))
 
     # Sewn vertical alpine & limestone quarry cliff-face displacement sheets via native `m.add_displacement_sheet(..., face=...)`!
-    # Every sheet sits strictly flush on an EXPOSED cliff face (0% buried behind buildings/ramps/spurs, flat brush cliffs <= 20%!).
+    # Every sheet's base plane is recessed 3 HU INSIDE its opaque solid rock backing -> 0% void gaps AND 0% coplanar Z-fighting!
     def _cliff_hfn(amp: float, phase: float = 0.0):
         def _fn(u: float, z: float) -> float:
             w1 = 0.5 + 0.5 * math.sin(u * 0.009 + z * 0.008 + phase) * math.cos(u * 0.013 - z * 0.006)
             w2 = 0.5 + 0.5 * math.sin(u * 0.021 - z * 0.015 + phase * 1.7)
-            return amp * (0.24 + 0.76 * (0.68 * w1 + 0.32 * w2))
+            return amp * (0.32 + 0.68 * (0.68 * w1 + 0.32 * w2))
         return _fn
 
     vert_cliff_sheets: list[tuple[tuple[float, float, float], tuple[float, float, float], Literal["north", "south", "east", "west"], int, int, float, int, str]] = [
@@ -2761,7 +2782,7 @@ def build() -> VMFMap:
         ((-1344.0, -1408.0, 192.0), (-1152.0, -1392.0, 528.0), "south", 1, 2, 20.0, 2, "disp_cf_orchard_w_e"),
         ((-1792.0, -976.0, 128.0), (-1152.0, -960.0, 800.0), "north", 3, 2, 24.0, 2, "disp_cf_orchard_w_n1"),
         ((-2560.0, -976.0, 608.0), (-1792.0, -960.0, 800.0), "north", 3, 1, 20.0, 2, "disp_cf_orchard_w_n2"),
-        ((-1152.0, -1152.0, 192.0), (-464.0, -1136.0, 512.0), "south", 3, 2, 24.0, 2, "disp_cf_knoll_s"),
+        ((-1152.0, -1152.0, 192.0), (-448.0, -1136.0, 512.0), "south", 3, 2, 24.0, 2, "disp_cf_knoll_s"),
         ((-1152.0, -976.0, 128.0), (-960.0, -960.0, 512.0), "north", 1, 2, 18.0, 2, "disp_cf_knoll_nw"),
         ((-576.0, -976.0, 128.0), (-384.0, -960.0, 512.0), "north", 1, 2, 18.0, 2, "disp_cf_knoll_ne"),
         ((-960.0, -976.0, 368.0), (-576.0, -960.0, 512.0), "north", 2, 1, 18.0, 2, "disp_cf_knoll_nt"),
@@ -2790,13 +2811,18 @@ def build() -> VMFMap:
         ((752.0, -672.0, 384.0), (768.0, 288.0, 512.0), "east", 3, 1, 14.0, 2, "disp_cf_spine_e3"),
     ]
     for idx_cf, (cmin, cmax, cface, cnx, cny, camp, cpwr, clbl) in enumerate(vert_cliff_sheets):
+        # Tuck base plane 3 HU inside opaque solid rock backing -> zero coplanar Z-fighting & zero void seams!
+        dx_r = -3.0 if cface == "east" else (3.0 if cface == "west" else 0.0)
+        dy_r = -3.0 if cface == "north" else (3.0 if cface == "south" else 0.0)
+        rcmin = (cmin[0] + dx_r, cmin[1] + dy_r, cmin[2])
+        rcmax = (cmax[0] + dx_r, cmax[1] + dy_r, cmax[2])
         m.add_displacement_sheet(
-            cmin,
-            cmax,
+            rcmin,
+            rcmax,
             "NATURE/BLENDROCKGROUNDWALLFOREST001",
             nx=cnx,
             ny=cny,
-            height_fn=_cliff_hfn(camp, phase=idx_cf * 0.7),
+            height_fn=_cliff_hfn(camp + 3.0, phase=idx_cf * 0.7),
             alpha_fn=_blend_alpha(0.006),
             feather_edges=True,
             feather_width=0.14,
@@ -2807,8 +2833,8 @@ def build() -> VMFMap:
 
     def _disp_ground_z(x: float, y: float, z: float) -> float:
         """Return exact displacement-lifted Z if (x, y, z) rests on a displacement sheet."""
-        for (x0, y0, _), (x1, y1, z1), hfn, fw in _disp_evals:
-            if x0 <= x <= x1 and y0 <= y <= y1 and abs(z - z1) <= 16.0:
+        for (x0, y0, _), (x1, y1, z1), z_nom, hfn, fw in _disp_evals:
+            if x0 <= x <= x1 and y0 <= y <= y1 and abs(z - z_nom) <= 16.0:
                 sx, sy = max(1e-3, x1 - x0), max(1e-3, y1 - y0)
                 tx = min((x - x0) / sx, (x1 - x) / sx)
                 ty = min((y - y0) / sy, (y1 - y) / sy)
@@ -2816,7 +2842,7 @@ def build() -> VMFMap:
                 ey = min(1.0, max(0.0, ty / fw))
                 fx = ex * ex * (3.0 - 2.0 * ex)
                 fy = ey * ey * (3.0 - 2.0 * ey)
-                return round(z + float(hfn(x, y)) * fx * fy, 1)
+                return round(max(z, z1 + float(hfn(x, y)) * fx * fy), 1)
         return z
 
     # ==================================================================
@@ -2933,7 +2959,7 @@ def build() -> VMFMap:
         ("models/props_forest/wood_patch2.mdl", (-1780, -352, 208), (0, 180, 0), 0),
         ("models/props_swamp/ropepile.mdl", (-1184, -320, 128), (0, 30, 0), 6),
         # Removed wooden_barrier01 at (-1504, 48, 128) (was encroaching on CP 2 cart/rider envelope & Cam 5 foreground!)
-        ("models/props_mining/sign001.mdl", (-1104, -436, 256), (0, 270, 0), 0),
+        ("models/props_mining/sign001.mdl", (-1084, -416, 256), (0, 0, 0), 0),
         ("models/props_gameplay/sign_barricade001a.mdl", (-1216, -336, 128), (0, 20, 0), 6),
         ("models/props_gameplay/sign_gameplay01_witharrow_l.mdl", (-364, -448, 272), (0, 0, 0), 0),
         ("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (-1172, -448, 272), (0, 180, 0), 0),
@@ -3017,7 +3043,7 @@ def build() -> VMFMap:
         ("models/props_gameplay/security_fence128.mdl", (1856, 400, 448), (0, 0, 0), 6),
         ("models/props_gameplay/security_fence_light01.mdl", (1152, 288, 708), (0, 270, 0), 0),
         ("models/props_gameplay/sign_gameplay01.mdl", (1152, -1212, 624), (0, 90, 0), 0),
-        ("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (964, 528, 544), (0, 0, 0), 0),
+        ("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (964, 600, 536), (0, 0, 0), 0),
         ("models/props_gameplay/sign_gameplay01_witharrow_l.mdl", (1740, -544, 528), (0, 180, 0), 0),
         ("models/props_trainyard/ladder001.mdl", (1740, -720, 384), (0, 180, 0), 0),
         ("models/props_lights/light_cone_farm.mdl", (1152, -544, 752), (0, 0, 0), 0),
@@ -3096,9 +3122,9 @@ def build() -> VMFMap:
         (384, -1632, 128, "grass_s", 15),
         (544, -1088, 128, "d", 75),
         (-1024, -400, 0, "cat", 10),
-        (-544, -784, 0, "cat2", 65),
+        (-544, -784, 22, "cat2", 65),
         (-768, -896, 0, "sb", 130),
-        (-768, -64, 0, "c2", 210),
+        (-768, -64, 22, "c2", 210),
         (-1056, -704, 0, "grass", 35),
         (-512, -320, 0, "cat", 90),
         (-832, -800, 0, "shroom", 45),
@@ -3224,8 +3250,8 @@ def build() -> VMFMap:
     ]
 
     def _in_disp_sheet(ox: float, oy: float, oz: float) -> bool:
-        for (x0, y0, _), (x1, y1, z1), _, _ in _disp_evals:
-            if (x0 - 8.0) <= ox <= (x1 + 8.0) and (y0 - 8.0) <= oy <= (y1 + 8.0) and abs(oz - z1) <= 16.0:
+        for (x0, y0, _), (x1, y1, _), z_nom, _, _ in _disp_evals:
+            if (x0 - 8.0) <= ox <= (x1 + 8.0) and (y0 - 8.0) <= oy <= (y1 + 8.0) and abs(oz - z_nom) <= 16.0:
                 return True
         return False
 
@@ -3295,8 +3321,8 @@ def build() -> VMFMap:
         ("OVERLAYS/DIRT01", -1920, 352, 128, 80, 64),
         ("OVERLAYS/DRAIN001", -768, -480, 0, 64, 64),
         ("OVERLAYS/DRAIN001", -768, -672, 0, 64, 64),
-        ("OVERLAYS/FLOOR_STAIN002", -1688, -384, 128, 56, 56),
-        ("OVERLAYS/FLOOR_STAIN003", -1536, 304, 128, 56, 56),
+        ("OVERLAYS/FLOOR_STAIN002", -1688, -384, 130, 56, 56),
+        ("OVERLAYS/FLOOR_STAIN003", -1536, 304, 130, 56, 56),
         # Zone 3 Cliff Flank Courtyard & Pump-House Interior
         ("OVERLAYS/GRASSBORDER01", -704, 800, 256, 96, 40),
         ("OVERLAYS/PATCH005", -1536, 864, 256, 80, 80),
@@ -3310,9 +3336,9 @@ def build() -> VMFMap:
         ("OVERLAYS/FLOOR_STAIN001", -192, 1600, 256, 96, 80),
         ("OVERLAYS/PATCH006", -896, 1808, 384, 72, 48),
         ("OVERLAYS/PATCH001", -960, 1112, 384, 72, 48),
-        ("OVERLAYS/FLOOR_STAIN002", -704, 856, 256, 64, 56),
-        ("OVERLAYS/FLOOR_STAIN003", -1280, 840, 256, 56, 56),
-        ("OVERLAYS/FLOOR_STAIN001", -256, 824, 256, 56, 56),
+        ("OVERLAYS/FLOOR_STAIN002", -704, 856, 258, 64, 56),
+        ("OVERLAYS/FLOOR_STAIN003", -1280, 840, 258, 56, 56),
+        ("OVERLAYS/FLOOR_STAIN001", -256, 824, 258, 56, 56),
         ("OVERLAYS/FLOOR_STAIN002", 128, 256, 256, 80, 80),
         # Zone 4 RED Limestone Quarry (Diagonal Sweep!) & Operational Hydroelectric Turbine Vault
         ("OVERLAYS/DIRTROAD001", 1088, 1488, 448, 80, 80),
@@ -3322,12 +3348,12 @@ def build() -> VMFMap:
         ("OVERLAYS/DIRTROAD004", 1504, 720, 448, 80, 80),
         ("OVERLAYS/DIRTROAD005", 1312, 528, 448, 96, 72),
         ("OVERLAYS/PATCH002", 1152, 400, 448, 80, 72),
-        ("OVERLAYS/FLOOR_STAIN001", 1648, 1632, 448, 80, 80),
-        ("OVERLAYS/FLOOR_STAIN002", 1144, 968, 448, 64, 64),
-        ("OVERLAYS/FLOOR_STAIN003", 864, 496, 448, 56, 56),
+        ("OVERLAYS/FLOOR_STAIN001", 1648, 1632, 450, 80, 80),
+        ("OVERLAYS/FLOOR_STAIN002", 1144, 968, 450, 64, 64),
+        ("OVERLAYS/FLOOR_STAIN003", 864, 496, 450, 56, 56),
         ("OVERLAYS/DRAIN001", 1208, 912, 256, 64, 64),
         ("OVERLAYS/FLOOR_STAIN002", 512, 1264, 256, 72, 64),
-        ("OVERLAYS/PATCH003", 2088, 896, 576, 64, 64),
+        ("OVERLAYS/PATCH003", 2088, 896, 578, 64, 64),
         ("OVERLAYS/PATCH004", 2048, 1216, 576, 72, 72),
         ("OVERLAYS/CONCRETE_TRACK_OVERLAY001", 1152, -32, 384, 64, 112),
         ("OVERLAYS/CONCRETE_TRACK_OVERLAY002", 1152, -224, 384, 64, 96),
@@ -3354,7 +3380,7 @@ def build() -> VMFMap:
         ("SIGNS/BATTLEMENTS_BLUE", -2176, -1712, 324, (0, 1, 0), (0, 0, 1), (1, 0, 0), 56, 28),
         ("SIGNS/ARROW_RT_BLUE", -1504, -1968, 224, (0, 1, 0), (0, 0, 1), (-1, 0, 0), 48, 32),
         ("SIGNS/ARROW_UP_BLUE", -1376, -1480, 224, (0, 1, 0), (0, 0, 1), (1, 0, 0), 48, 32),
-        ("DECALS/DECAL_POSTERS001A", -2528, -1712, 216, (0, 1, 0), (0, 0, 1), (1, 0, 0), 32, 48),
+        ("DECALS/DECAL_POSTERS001A", -2528, -1856, 216, (0, 1, 0), (0, 0, 1), (1, 0, 0), 32, 48),
         ("DECALS/DECAL_POSTERS002A", -2208, -1536, 216, (0, 1, 0), (0, 0, 1), (-1, 0, 0), 32, 48),
         ("DECALS/DECAL_POSTERS003A", -1808, -1440, 200, (1, 0, 0), (0, 0, 1), (0, -1, 0), 32, 48),
         ("SIGNS/ARROW_LT_BLUE", -64, -768, 240, (0, 1, 0), (0, 0, 1), (-1, 0, 0), 48, 32),
@@ -3403,8 +3429,8 @@ def build() -> VMFMap:
         ("OVERLAYS/CASTLE_WALL_CRACK01", 1152, -768, 496, (1, 0, 0), (0, 0, 1), (0, 1, 0), 36, 56),
         ("DECALS/DECALSTAIN007A", 1152, -768, 608, (1, 0, 0), (0, 0, 1), (0, 1, 0), 36, 48),
         ("SWAMP/OVERLAYS/MOSS_TOP001", 970, -768, 464, (1, 0, 0), (0, 0, 1), (0, 1, 0), 22, 48),
-        # Placed MOSS_TOP002 on exposed east-side Finale Aqueduct headwall pier cheek (100% BSP polygon coverage!)
-        ("SWAMP/OVERLAYS/MOSS_TOP002", 1346.4, -757.6, 464, (0.91, -0.41, 0), (0, 0, 1), (0.41, 0.91, 0), 22, 48),
+        # Placed MOSS_TOP002 symmetrically on exposed east upper headwall pier face (X=1308..1360, Y=-768 -> 100% coverage!)
+        ("SWAMP/OVERLAYS/MOSS_TOP002", 1334, -768, 464, (1, 0, 0), (0, 0, 1), (0, 1, 0), 22, 48),
         # Towering RED Hydroelectric Pump-House & Finale Compound unmistakable RED branding!
         ("OVERLAYS/DISTILLERY_RED_LOGO001", 1152, -1152, 880, (1, 0, 0), (0, 0, 1), (0, 1, 0), 72, 72),
         ("OVERLAYS/LOGO_RED_WHITE", 1152, -1216, 656, (1, 0, 0), (0, 0, 1), (0, 1, 0), 64, 48),

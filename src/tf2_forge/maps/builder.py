@@ -1489,8 +1489,8 @@ class MapBuilder:
                     },
                     brushes=[
                         Brush.box(
-                            (x0 - 54.0, y0 - 32.0, z0 + 4.0),
-                            (x0 + 54.0, y0 + 32.0, z0 + 80.0),
+                            (x0 - 54.0, y0 - 32.0, z0 + 6.0),
+                            (x0 + 54.0, y0 + 32.0, z0 + 96.0),
                             material="TOOLS/TOOLSNODRAW",
                         )
                     ],
@@ -1591,14 +1591,17 @@ class MapBuilder:
         else:
             bomb_prop = "pl_bomb_cart"
             cart_props.append(bomb_prop)
+            # Valve's `bomb_cart.mdl` nose points -X in local space with wheel bottoms at Z = -26.81 HU.
+            # Match `pl_upward`/`pl_badwater`: yaw 180 deg faces +X along `func_tracktrain`, and
+            # `z0 + 32.0` seats wheel bottoms at `z0 + 5.19 HU` cleanly on top of the rail heads.
             self.vmf.add_entity(
                 Entity(
                     classname="prop_dynamic",
                     properties={
                         "targetname": bomb_prop,
                         "parentname": train_name,
-                        "origin": _fmt_vec3((x0, y0, z0 + 4.0)),
-                        "angles": "0 0 0",
+                        "origin": _fmt_vec3((x0, y0, z0 + 32.0)),
+                        "angles": "0 180 0",
                         "model": "models/props_trainyard/bomb_cart.mdl",
                         "solid": "0",
                         "skin": "0",

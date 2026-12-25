@@ -270,7 +270,7 @@ class _PreviewState:
                 return self._mesh_cache[key]
         if self.catalog is None:
             return None
-        mesh = extract_mdl_mesh(self.catalog, key, preferred_lod=0, max_triangles=4000)
+        mesh = extract_mdl_mesh(self.catalog, key, preferred_lod=0, max_triangles=8000)
         out = mesh.to_dict() if mesh is not None else None
         with self._lock:
             self._mesh_cache[key] = out

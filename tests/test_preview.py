@@ -587,6 +587,63 @@ class TestPreviewExtractorsAndServer(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=2.0)
 
+    def test_mdl_vvd_fixup_multi_mesh_lod1_uses_compacted_mesh_offsets(self) -> None:
+        # Synthetic 2-mesh model with VVD fixups where LOD 0 has 6+6=12 verts (mesh 1 at offset 6)
+        # and LOD 1 compacts to 3+3=6 verts (mesh 1 MUST index compacted offset 3, not LOD-0 offset 6!).
+        mdl_bodyparts = [[(0, [(0, 0, (6, 3, 0, 0, 0, 0, 0, 0)), (6, 1, (6, 3, 0, 0, 0, 0, 0, 0))])]]
+        # 6 compacted LOD-1 vertices: mesh 0 triangle at X=0..10, mesh 1 triangle at X=100..110
+        vvd_verts = [
+            (0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            (10.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            (0.0, 10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0),
+            (100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            (110.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            (100.0, 10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0),
+        ]
+        # Build minimal VTX v7 with 1 bodypart, 1 model, 2 LODs (LOD 0 empty, LOD 1 has 2 meshes of 1 tri each)
+        vtx = bytearray()
+        # Header (36 bytes): bodypart at offset 36
+        vtx.extend(struct.pack("<iiHHi5i", 7, 0, 0, 0, 1, 0, 1, 0, 1, 36))
+        # Bodypart at 36 (8 bytes): 1 model at rel +8 -> 44
+        vtx.extend(struct.pack("<ii", 1, 8))
+        # Model at 44 (8 bytes): 2 LODs at rel +8 -> 52
+        vtx.extend(struct.pack("<ii", 2, 8))
+        # LOD 0 at 52 (12 bytes): 0 meshes
+        vtx.extend(struct.pack("<iif", 0, 0, 0.0))
+        # LOD 1 at 64 (12 bytes): 2 meshes at rel +12 -> 76
+        vtx.extend(struct.pack("<iif", 2, 12, 10.0))
+        # Mesh 0 at 76 (9 bytes): 1 stripgroup at rel +18 -> 94
+        # Mesh 1 at 85 (9 bytes): 1 stripgroup at rel +78 -> 163
+        mesh0_pos = len(vtx)
+        vtx.extend(struct.pack("<iiB", 1, 18, 0))
+        mesh1_pos = len(vtx)
+        vtx.extend(struct.pack("<iiB", 1, 9 + 69, 0))
+        for _ in range(2):
+            sg_pos = len(vtx)
+            # StripGroup (25 bytes): 3 verts at +25, 3 indices at +52, 1 strip at +58 -> total 25+27+6+27? wait 25+27+6+27=85!
+            # Recalculate: 25 (sg) + 27 (3 verts * 9) + 6 (3 indices * 2) + 27 (1 strip) = 85 bytes
+            vtx.extend(struct.pack("<iiiiiiB", 3, 25, 3, 52, 1, 58, 0))
+            for vi in range(3):
+                vtx.extend(struct.pack("<3BBH3B", 0, 0, 0, 1, vi, 0, 0, 0))
+            vtx.extend(struct.pack("<3H", 0, 1, 2))
+            vtx.extend(struct.pack("<iiiihBii", 3, 0, 3, 0, 1, 0x01, 0, 0))
+        # Fix mesh1 stripgroup offset (mesh0 at 76 -> sg0 at 94; sg1 at 94+85=179 -> rel to mesh1(85) is 94)
+        struct.pack_into("<iiB", vtx, mesh1_pos, 1, (mesh0_pos + 18 + 85) - mesh1_pos, 0)
+
+        pos, _norm, _uv, idx, subs = _extract_vtx_triangles(
+            bytes(vtx),
+            mdl_bodyparts,
+            ["MAT_A", "MAT_B"],
+            vvd_verts,
+            target_lod=1,
+            max_triangles=100,
+            vvd_has_fixups=True,
+            vvd_lod=1,
+        )
+        self.assertEqual(len(idx), 6)
+        self.assertEqual([s["material"] for s in subs], ["MAT_A", "MAT_B"])
+        self.assertEqual(max(pos[0::3]), 110.0)
+
 
 if __name__ == "__main__":
     unittest.main()

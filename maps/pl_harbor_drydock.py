@@ -284,15 +284,31 @@ def _add_facade_pilasters(
     z1: float,
     *,
     mat: str = "METAL/IBEAM001",
+    skip_sides: tuple[str, ...] = (),
     label: str = "pil",
 ) -> None:
     """Add exterior structural steel pilasters and horizontal cornice trim around a building facade."""
-    _add_detail_box(detail_list, (x0 - 8, y0 - 8, z1 - 12), (x1 + 8, y0, z1), mat, label=f"{label}_corn_s")
-    _add_detail_box(detail_list, (x0 - 8, y1, z1 - 12), (x1 + 8, y1 + 8, z1), mat, label=f"{label}_corn_n")
-    _add_detail_box(detail_list, (x0 - 8, y0, z1 - 12), (x0, y1, z1), mat, label=f"{label}_corn_w")
-    _add_detail_box(detail_list, (x1, y0, z1 - 12), (x1 + 8, y1, z1), mat, label=f"{label}_corn_e")
-    for cx, cy, tag in ((x0 - 8, y0 - 8, "sw"), (x1, y0 - 8, "se"), (x0 - 8, y1, "nw"), (x1, y1, "ne")):
-        _add_detail_box(detail_list, (cx, cy, z0), (cx + 12, cy + 12, z1), mat, label=f"{label}_col_{tag}")
+    if "south" not in skip_sides:
+        sx0 = x0 if "west" in skip_sides else x0 - 8
+        sx1 = x1 if "east" in skip_sides else x1 + 8
+        _add_detail_box(detail_list, (sx0, y0 - 8, z1 - 12), (sx1, y0, z1), mat, label=f"{label}_corn_s")
+    if "north" not in skip_sides:
+        nx0 = x0 if "west" in skip_sides else x0 - 8
+        nx1 = x1 if "east" in skip_sides else x1 + 8
+        _add_detail_box(detail_list, (nx0, y1, z1 - 12), (nx1, y1 + 8, z1), mat, label=f"{label}_corn_n")
+    if "west" not in skip_sides:
+        _add_detail_box(detail_list, (x0 - 8, y0, z1 - 12), (x0, y1, z1), mat, label=f"{label}_corn_w")
+    if "east" not in skip_sides:
+        _add_detail_box(detail_list, (x1, y0, z1 - 12), (x1 + 8, y1, z1), mat, label=f"{label}_corn_e")
+    for cx0, cy0, cx1, cy1, sides, tag in (
+        (x0 - 8, y0 - 8, x0, y0, ("south", "west"), "sw"),
+        (x1, y0 - 8, x1 + 8, y0, ("south", "east"), "se"),
+        (x0 - 8, y1, x0, y1 + 8, ("north", "west"), "nw"),
+        (x1, y1, x1 + 8, y1 + 8, ("north", "east"), "ne"),
+    ):
+        if any(s in skip_sides for s in sides):
+            continue
+        _add_detail_box(detail_list, (cx0, cy0, z0), (cx1, cy1, z1 - 12), mat, label=f"{label}_col_{tag}")
 
 
 def _add_walkable_building(
@@ -313,10 +329,13 @@ def _add_walkable_building(
     door_width: float = 144.0,
     door_height: float = 136.0,
     roof_deck: bool = False,
+    roof_overhang: float | None = None,
     gable_height: float = 0.0,
     gable_axis: str = "x",
     light_color: str = "255 225 180 340",
     add_areaportals: bool = True,
+    add_floor: bool = False,
+    skip_pilaster_sides: tuple[str, ...] = (),
     label: str = "bldg",
 ) -> None:
     """Build a VIS-sealing TF2 harbor building with func_areaportal doorways, func_detail trim & lighting."""
@@ -324,11 +343,11 @@ def _add_walkable_building(
     cx = (x0 + x1) * 0.5
     cy = (y0 + y1) * 0.5
 
-    if z0 > 0:
+    if add_floor and z0 > 0:
         m.add_box((x0, y0, z0 - 16.0), (x1, y1, z0), material=floor_mat, label=f"{label}_floor")
 
     roof_h = 16.0
-    overhang = 0.0 if roof_deck else 16.0
+    overhang = (0.0 if roof_deck else 16.0) if roof_overhang is None else roof_overhang
     m.add_box(
         (x0 - overhang, y0 - overhang, z1),
         (x1 + overhang, y1 + overhang, z1 + roof_h),
@@ -352,7 +371,18 @@ def _add_walkable_building(
             label=f"{label}_gable",
         )
 
-    _add_facade_pilasters(detail_list, x0, y0, x1, y1, z0, z1, mat=trim_mat, label=f"{label}_pil")
+    _add_facade_pilasters(
+        detail_list,
+        x0,
+        y0,
+        x1,
+        y1,
+        z0,
+        z1,
+        mat=trim_mat,
+        skip_sides=skip_pilaster_sides,
+        label=f"{label}_pil",
+    )
 
     if "south" in door_sides:
         m.add_wall_with_opening(
@@ -458,23 +488,26 @@ def _add_stepped_stair_detail(
     x1, y1, z1 = maxs
     rise = z1 - z0
     n_steps = max(2, int(round(rise / step_height)))
+    # Inset stringers 1 HU from ramp sides, bottom, and high-end back face to prevent coplanar Z-fighting
+    sx0, sx1 = (x0 + 1, x1 - 1) if ascend_toward in ("+x", "-x") else (x0, x1)
+    sy0, sy1 = (y0 + 1, y1 - 1) if ascend_toward in ("+y", "-y") else (y0, y1)
     if ascend_toward in ("+x", "-x"):
-        for sy, stag in ((y0, "s"), (y1 - 6, "n")):
+        for sy, stag in ((y0 + 1, "s"), (y1 - 7, "n")):
             detail_list.append(
                 Brush.wedge(
-                    (x0, sy, z0),
-                    (x1, sy + 6, z1 + 8),
+                    (sx0, sy, z0 + 1),
+                    (sx1, sy + 6, z1 + 8),
                     ascend_toward=ascend_toward,  # type: ignore[arg-type]
                     material=rail_mat,
                     label=f"{label}_str_{stag}",
                 )
             )
     else:
-        for sx, stag in ((x0, "w"), (x1 - 6, "e")):
+        for sx, stag in ((x0 + 1, "w"), (x1 - 7, "e")):
             detail_list.append(
                 Brush.wedge(
-                    (sx, y0, z0),
-                    (sx + 6, y1, z1 + 8),
+                    (sx, sy0, z0 + 1),
+                    (sx + 6, sy1, z1 + 8),
                     ascend_toward=ascend_toward,  # type: ignore[arg-type]
                     material=rail_mat,
                     label=f"{label}_str_{stag}",
@@ -485,16 +518,16 @@ def _add_stepped_stair_detail(
         sz = z0 + frac * rise
         if ascend_toward == "+x":
             sx = x0 + frac * (x1 - x0)
-            _add_detail_box(detail_list, (sx - 2, y0 + 6, sz - 4), (sx + 2, y1 - 6, sz - 1), mat, label=f"{label}_st_{i}")
+            _add_detail_box(detail_list, (sx - 2, y0 + 7, sz - 4), (sx + 2, y1 - 7, sz - 1), mat, label=f"{label}_st_{i}")
         elif ascend_toward == "-x":
             sx = x1 - frac * (x1 - x0)
-            _add_detail_box(detail_list, (sx - 2, y0 + 6, sz - 4), (sx + 2, y1 - 6, sz - 1), mat, label=f"{label}_st_{i}")
+            _add_detail_box(detail_list, (sx - 2, y0 + 7, sz - 4), (sx + 2, y1 - 7, sz - 1), mat, label=f"{label}_st_{i}")
         elif ascend_toward == "+y":
             sy = y0 + frac * (y1 - y0)
-            _add_detail_box(detail_list, (x0 + 6, sy - 2, sz - 4), (x1 - 6, sy + 2, sz - 1), mat, label=f"{label}_st_{i}")
+            _add_detail_box(detail_list, (x0 + 7, sy - 2, sz - 4), (x1 - 7, sy + 2, sz - 1), mat, label=f"{label}_st_{i}")
         elif ascend_toward == "-y":
             sy = y1 - frac * (y1 - y0)
-            _add_detail_box(detail_list, (x0 + 6, sy - 2, sz - 4), (x1 - 6, sy + 2, sz - 1), mat, label=f"{label}_st_{i}")
+            _add_detail_box(detail_list, (x0 + 7, sy - 2, sz - 4), (x1 - 7, sy + 2, sz - 1), mat, label=f"{label}_st_{i}")
 
 
 def _add_water_hazard(
@@ -637,6 +670,7 @@ def _add_multi_exit_spawn_room(
     door_start_disabled: bool | None = None,
     gable_axis: str = "y",
     gable_height: float = 56.0,
+    add_floor: bool = False,
 ) -> dict[str, list[str] | str]:
     """Build a multi-exit Valve-spec spawn room with >= 64-72 HU spaced spawns clear of lockers."""
     x0, y0, z0 = mins
@@ -650,7 +684,8 @@ def _add_multi_exit_spawn_room(
     spawns_tn = f"{name_prefix}_spawns"
     filter_tn = f"{name_prefix}_filter"
 
-    m.add_box((x0 - t, y0 - t, z0 - t), (x1 + t, y1 + t, z0), floor_mat, label=f"{name_prefix}_floor")
+    if add_floor:
+        m.add_box((x0 - t, y0 - t, z0 - t), (x1 + t, y1 + t, z0), floor_mat, label=f"{name_prefix}_floor")
     m.add_box((x0 - t, y0 - t, z1), (x1 + t, y1 + t, z1 + t), ceil_mat, label=f"{name_prefix}_ceiling")
     if gable_height > 0:
         _add_detail_gable(
@@ -1336,14 +1371,14 @@ def build() -> VMFMap:
     for f0, f1, flbl in (
         ((-2560, -2272, -128), (-640, -2112, 0), "bedrock_z1_boardwalk"),
         ((-640, -2112, -128), (128, -224, 0), "bedrock_south_w"),
-        ((-960, -2512, -128), (224, -2112, 0), "bedrock_waterside_maint"),
+        ((-960, -2512, -128), (-640, -2272, 0), "bedrock_waterside_maint_w"),
+        ((-640, -2512, -128), (224, -2112, 0), "bedrock_waterside_maint_e"),
         ((128, -2112, -128), (224, -2048, 0), "bedrock_waterside_east_ramp"),
         ((128, -2048, -128), (1920, -224, 0), "bedrock_south_e"),
         ((2048, -1984, -128), (3552, -224, 0), "bedrock_se_headland_n"),
         ((2176, -2432, -128), (3552, -1984, 0), "bedrock_se_headland_s"),
-        ((1216, -224, -128), (3552, 2048, 0), "bedrock_east"),
-        ((-640, 1440, -128), (1216, 2048, 0), "bedrock_north"),
-        ((-640, -224, -128), (1216, 1440, -80), "sub_drydock_bilge_floor"),
+        ((1568, -224, -128), (3552, 2048, 0), "bedrock_east"),
+        ((-640, -224, -128), (1568, 2048, -80), "sub_drydock_bilge_floor"),
     ):
         m.add_box(f0, f1, material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label=flbl)
 
@@ -1369,9 +1404,8 @@ def build() -> VMFMap:
     ):
         details.append(make_prism_brush(poly, z0, z1, side_mat=smat, top_mat=tmat, label=lbl))
 
-    # World VIS-blocking core inside offshore sea-stack + sculpted craggy displacement rock outcrop (splits south ocean PVS!)
+    # World solid core inside offshore sea-stack + sculpted craggy displacement rock outcrop
     m.add_box((-576, -2880, -128), (-256, -2624, 288), material="CONCRETE/CONCRETEWALL003", label="offshore_seastack_core")
-    m.add_box((-544, -2848, 448), (-288, -2656, 1344), material="TOOLS/TOOLSSKYBOX", label="offshore_seastack_vis")
     def _seastack_peak(x: float, y: float) -> float:
         nx_u = (x + 416.0) / 300.0
         ny_u = (y + 2752.0) / 192.0
@@ -1421,19 +1455,23 @@ def build() -> VMFMap:
     m.add_prop("models/props_foliage/shrub_03b.mdl", (-352, -2720, 288), angles=(0, 80, 0), solid=0)
 
     # ==================================================================
-    # 3. CARVED INTERIOR MASSIFS, 17 SEWN VERTICAL COASTAL CLIFF DISPLACEMENTS & VIS CURTAINS
+    # 3. CARVED INTERIOR MASSIFS & 17 SEWN VERTICAL COASTAL CLIFF DISPLACEMENTS
     # ==================================================================
-    for m0, m1, z_mid, z_top, low_mat, top_mat, lbl, add_sky_vis in (
-        ((-3200, -1248), (-2496, 2048), 448, 816, "CONCRETE/CONCRETEWALL002A", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_nw_west", True),
-        ((-2496, -1344), (-1408, 2048), 448, 816, "CONCRETE/CONCRETEWALL002A", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_nw_east", True),
-        ((-1408, 896), (-640, 2048), 224, 880, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_nw_north_cap", True),
-        ((-1408, -512), (-640, 128), 224, 816, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_west_mid_spur", True),
-        ((1664, -256), (1920, 1008), 224, 896, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "spine_drydock_finale", True),
-        ((1856, -1024), (2048, -256), 224, 832, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "cliff_east_buttress", True),
-        ((2048, -2432), (3552, -576), 192, 880, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "headland_se_radar", True),
-        ((-3200, -2112), (-2752, -2048), 384, 576, "CONCRETE/CONCRETEWALL002A", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_sw_depot_s", False),
+    # Solid world massifs provide natural ground/mid-height VIS blocking without interior TOOLSSKYBOX curtains.
+    for m0, m1, z_base, z_mid, z_top, low_mat, top_mat, lbl in (
+        ((-3200, -1248), (-2496, 2048), 0, 448, 816, "CONCRETE/CONCRETEWALL002A", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_nw_west"),
+        ((-2496, -1344), (-1408, 2048), 0, 448, 816, "CONCRETE/CONCRETEWALL002A", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_nw_east"),
+        ((-1408, 896), (-640, 2048), 0, 224, 880, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_nw_north_cap"),
+        ((-1408, -512), (-640, 128), 0, 224, 816, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_west_mid_spur"),
+        ((1664, -256), (1920, 1008), 0, 224, 896, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "spine_drydock_finale"),
+        # Split cliff_east_buttress around red_radar_balcony (X=1920..2592, Y=-576..-256) so west balcony ramp opens cleanly!
+        ((1856, -1024), (2048, -576), 0, 224, 832, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "cliff_east_buttress_s"),
+        ((1856, -576), (1920, -256), 0, 224, 832, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "cliff_east_buttress_n"),
+        ((2048, -2432), (3552, -576), 0, 192, 880, "CONCRETE/CONCRETEWALL003", "CONCRETE/CONCRETEFLOOR007_HARBOR", "headland_se_radar"),
+        # South retaining wall strictly above z1_blu_terrace_slab (Z=256) and south of blu_spawn_depot_south (Y=-2080)
+        ((-3200, -2112), (-2752, -2080), 256, 384, 576, "CONCRETE/CONCRETEWALL002A", "CONCRETE/CONCRETEFLOOR007_HARBOR", "bluff_sw_depot_s"),
     ):
-        m.add_box((m0[0], m0[1], 0), (m1[0], m1[1], z_mid), material=low_mat, label=f"{lbl}_low")
+        m.add_box((m0[0], m0[1], z_base), (m1[0], m1[1], z_mid), material=low_mat, label=f"{lbl}_low")
         m.add_box(
             (m0[0], m0[1], z_mid),
             (m1[0], m1[1], z_top),
@@ -1441,53 +1479,6 @@ def build() -> VMFMap:
             face_materials={"top": top_mat},
             label=f"{lbl}_high",
         )
-        if add_sky_vis:
-            ix0, iy0 = m0[0] + 32, m0[1] + 32
-            ix1, iy1 = m1[0] - 32, m1[1] - 32
-            if ix1 > ix0 + 32 and iy1 > iy0 + 32:
-                if lbl == "headland_se_radar":
-                    # Airtight VIS wall flush on headland_se_radar (Z=880..1344) joining east rim & east buttress!
-                    m.add_box((2048, -1008, z_top), (3680, -960, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis_n")
-                    m.add_box((2080, -2368, z_top), (2112, -1008, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis_w")
-                elif lbl == "bluff_nw_west":
-                    m.add_box((-3328, -64, z_top), (-2496, 2016, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis")
-                elif lbl == "bluff_nw_east":
-                    m.add_box((-2496, -64, z_top), (-1408, 2016, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis")
-                elif lbl == "bluff_nw_north_cap":
-                    m.add_box((-1408, 1440, z_top), (-640, 2048, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis")
-                elif lbl == "bluff_west_mid_spur":
-                    # Flush Z=816..1344 VIS curtain sealing continuously from bluff_nw_east to z3_caisson!
-                    m.add_box((-1408, -128, z_top), (-640, 96, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis")
-                elif lbl == "cliff_east_buttress":
-                    m.add_box((1856, -1024, z_top), (2048, -256, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis")
-                elif lbl == "spine_drydock_finale":
-                    m.add_box((1664, -256, z_top), (1920, 1008, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis")
-                else:
-                    m.add_box((ix0, iy0, z_top), (ix1, iy1, 1344), material="TOOLS/TOOLSSKYBOX", label=f"{lbl}_vis")
-
-    # Tight Airtight VIS Curtain Bridges strictly flush on solid world roofs/arches (seals Zone 1+2 / Zone 3 / Zone 4 areas!)
-    for v0, v1, vlbl in (
-        ((-656, -480, 768), (-592, -128, 1344), "vis_bridge_midspur_caisson"),
-        ((1104, -480, 768), (1216, -128, 1344), "vis_bridge_caisson_gatehouse_n"),
-        ((1152, -848, 608), (1216, -464, 1344), "vis_bridge_caisson_gatehouse_s"),
-        ((1680, -848, 608), (1872, -800, 1344), "vis_bridge_gatehouse_buttress"),
-        ((1616, 864, 768), (1680, 1024, 1344), "vis_bridge_nquay_spine"),
-        ((1568, 1008, 576), (1664, 1216, 1344), "vis_bridge_insp_nquay"),
-        ((960, 1520, 576), (1088, 1600, 1344), "vis_bridge_insp_gatehouse"),
-        ((976, 2016, 608), (1072, 2240, 1344), "vis_bridge_gatehouse_nrim"),
-        ((-96, -2032, 384), (112, -1824, 1344), "vis_curtain_z1_boathouse"),
-        ((-3104, -2048, 512), (-3056, -1536, 1344), "vis_curtain_blu_depot"),
-        ((-1664, -2048, 592), (-1632, -1552, 1344), "vis_curtain_z1_quay_arch"),
-        ((-1392, -1488, 400), (-1344, -976, 1344), "vis_curtain_z1_office"),
-        ((208, -1520, 496), (560, -1456, 1344), "vis_curtain_z2_pier_arch"),
-        ((576, -1520, 544), (624, -1040, 1344), "vis_curtain_z2_tower"),
-        ((672, -1504, 624), (1120, -1056, 1344), "vis_curtain_z2_ship_repair_hall"),
-        ((560, -944, 384), (688, -656, 1344), "vis_curtain_z2_watchhouse"),
-        ((656, 656, 384), (1200, 816, 1344), "vis_curtain_z3_cat_gallery"),
-        ((1232, 560, 384), (1552, 624, 1344), "vis_curtain_z3_ne_buttress"),
-        ((2608, -560, 704), (3088, -272, 1344), "vis_curtain_red_vestibule"),
-    ):
-        m.add_box(v0, v1, material="TOOLS/TOOLSSKYBOX", label=vlbl)
 
     # 5 Sewn High-Bluff Coastal Headland Crest Displacement Sheets (`add_displacement_sheet`, strictly south/front of flush VIS curtains!)
     def _bluff_crest(x: float, y: float) -> float:
@@ -1562,18 +1553,6 @@ def build() -> VMFMap:
         power=3,
         label="disp_bluff_nrim_crest",
     )
-    m.add_displacement_sheet(
-        (2112, -2368, 880),
-        (3520, -1008, 896),
-        "CP_MOUNTAINLAB/NATURE/BLENDROCKTOGRASS002",
-        nx=4,
-        ny=3,
-        height_fn=_bluff_crest,
-        alpha_fn=_coastal_alpha,
-        feather_edges=True,
-        power=3,
-        label="disp_bluff_se_headland",
-    )
 
     # 17 SEWN VERTICAL COASTAL CLIFF DISPLACEMENT SHEETS (`face="north"|"south"|"east"|"west"`)!
     # Replaces flat brush rock cliffs across all 4 zones with craggy stratified coastal basalt & mossy ledges!
@@ -1641,7 +1620,7 @@ def build() -> VMFMap:
         )
     )
     m.add_displacement_sheet(
-        (2112, -2176, 880),
+        (2112, -2368, 880),
         (3520, -1008, 896),
         "CP_SUNSHINE/NATURE/BLENDROCKTOGRASS001",
         nx=4,
@@ -1859,7 +1838,8 @@ def build() -> VMFMap:
     m.add_ramp((-1088, -2400, 128), (-960, -2272, 192), ascend_toward="+y", material="WOOD/WOOD_WALL004", slope_material="METAL/METALSTAIR001A", label="z1_lower_wharf_stair_e")
     _add_detail_box(details, (-2432, -2544, 128), (-960, -2528, 144), "WOOD/WOOD_WALL004", label="z1_lower_wharf_coping")
     # Z=80 DEEPER WATERSIDE LOWER MAINTENANCE ROUTE (112 HU below Z=192 Zone 1 track & >512 HU off-track, 3 independent <=1:2 exits!)
-    m.add_box((-960, -2512, 0), (224, -2112, 80), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="z1_waterside_maint_deck")
+    m.add_box((-960, -2512, 0), (-640, -2272, 80), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="z1_waterside_maint_deck_w")
+    m.add_box((-640, -2512, 0), (224, -2112, 80), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR003"}, label="z1_waterside_maint_deck")
     _add_detail_box(details, (-960, -2512, 80), (224, -2496, 96), "WOOD/WOOD_WALL004", label="z1_waterside_maint_coping")
     # Exit 1 (West 1:2 ramp: 96 run x 48 rise Z=80->128 onto z1_lower_tide_wharf, clear of lower_wharf_stair_e!)
     m.add_ramp((-960, -2496, 80), (-864, -2368, 128), ascend_toward="-x", material="WOOD/WOOD_WALL004", slope_material="METAL/METALSTAIR001A", label="z1_waterside_exit_w")
@@ -1901,7 +1881,6 @@ def build() -> VMFMap:
     m.add_pickup("ammo_medium", (-896, -2192, 192))
 
     # Low waterfront curb separating boardwalk & quay (open passages at X=-2656, -1536, -960, -160!)
-    m.add_box((-3200, -2112, 256), (-2752, -2064, 304), material="CONCRETE/CONCRETEWALL009", label="z1_seawall_high_w")
     m.add_box((-2432, -2112, 256), (-1856, -2064, 304), material="CONCRETE/CONCRETEWALL009", label="z1_seawall_high_e")
     m.add_box((-640, -2112, 192), (-224, -2064, 240), material="CONCRETE/CONCRETEWALL009", label="z1_seawall_low_w")
     m.add_box((-96, -2112, 192), (128, -2064, 240), material="CONCRETE/CONCRETEWALL009", label="z1_seawall_low_e")
@@ -1949,12 +1928,12 @@ def build() -> VMFMap:
         gable_height=64.0,
     )
     # Screened Exit 2 baffle leaving a 256 x 384 HU straight north apron + 176 HU clear east exit lane!
-    m.add_box((-2752, -1536, 256), (-2704, -1424, 448), material="CONCRETE/CONCRETEWALL011", label="blu_exit2_baffle")
+    m.add_box((-2752, -1536, 256), (-2704, -1424, 432), material="CONCRETE/CONCRETEWALL011", label="blu_exit2_baffle")
     m.add_box((-3136, -1504, 432), (-2704, -1248, 464), material="METAL/IMETAL005", label="blu_exit2_canopy")
     _add_light_spot(m, (-2960, -1392, 424), pitch=-85, yaw=0, color="200 230 255 420")
     m.add_prop("models/props_trainyard/awning001.mdl", (-2780, -1792, 448), angles=(0, 0, 0), solid=0)
-    m.add_prop("models/props_2fort/chimney006.mdl", (-2976, -1664, 552), angles=(0, 0, 0))
-    m.add_prop("models/props_2fort/chimney005.mdl", (-2912, -1952, 552), angles=(0, 0, 0))
+    m.add_prop("models/props_2fort/chimney006.mdl", (-2976, -1664, 576), angles=(0, 0, 0))
+    m.add_prop("models/props_2fort/chimney005.mdl", (-2976, -1952, 576), angles=(0, 0, 0))
     m.add_prop("models/props_lights/lamp001.mdl", (-2780, -1648, 468), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_lights/lamp001.mdl", (-2780, -1936, 468), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (-2700, -1472, 368), angles=(0, 0, 0), solid=0)
@@ -1977,6 +1956,7 @@ def build() -> VMFMap:
         door_width=128,
         door_height=128,
         roof_deck=True,
+        skip_pilaster_sides=("north", "west"),
         label="z1_freight_shed",
     )
     m.add_ramp((-2656, -1504, 256), (-2368, -1376, 400), ascend_toward="+x", material="METAL/FLOORPLATE01", slope_material="METAL/METALSTAIR001A", label="z1_shed_ramp_west")
@@ -1999,8 +1979,8 @@ def build() -> VMFMap:
         material="CONCRETE/CONCRETEWALL_ISLAND001C",
         label="z1_quay_gantry_arch",
     )
-    _add_detail_box(details, (-1680, -1968, 512), (-1520, -1616, 536), "METAL/IBEAM001", label="z1_quay_gantry_lintel")
-    _add_steel_truss_span(details, -1648, -2064, -1552, -1536, 536, 592, axis="y", bays=5, label="z1_quay_truss")
+    _add_detail_box(details, (-1680, -1968, 508), (-1520, -1616, 536), "METAL/IBEAM001", label="z1_quay_gantry_lintel")
+    _add_steel_truss_span(details, -1648, -2048, -1552, -1552, 536, 596, axis="y", bays=5, label="z1_quay_truss")
     m.add_prop("models/props_trainyard/crane_box001.mdl", (-1600, -1792, 592), angles=(0, 0, 0), solid=0)
     _add_light_spot(m, (-1600, -1792, 504), pitch=-90, yaw=0, color="255 224 168 480")
 
@@ -2040,6 +2020,7 @@ def build() -> VMFMap:
         door_height=136,
         gable_height=56,
         gable_axis="y",
+        skip_pilaster_sides=("west",),
         label="z1_harbor_control_office",
     )
     m.add_prop("models/props_2fort/window004d.mdl", (-1214, -1376, 288), angles=(0, 0, 0), solid=0)
@@ -2088,6 +2069,8 @@ def build() -> VMFMap:
         door_sides=("west", "east"),
         door_width=144,
         door_height=144,
+        roof_overhang=0.0,
+        skip_pilaster_sides=("north",),
         light_color="220 238 255 340",
         label="z1_south_customs_annex",
     )
@@ -2107,7 +2090,6 @@ def build() -> VMFMap:
         overhang=12,
         label="z1_customs_upper_gable",
     )
-    m.add_box((-352, -2032, 560), (-288, -1376, 1344), material="TOOLS/TOOLSSKYBOX", label="z1_watchroom_vis_curtain")
     # Walkable Seaside Boathouse Passage + 1:2 Wharf Stair down to Zone 2 Low-Tide Crane Pier (160 HU clear of X=384 track!)
     _add_walkable_building(
         m,
@@ -2130,7 +2112,7 @@ def build() -> VMFMap:
     )
     m.add_ramp((128, -1856, 128), (224, -1728, 192), ascend_toward="-y", material="CONCRETE/CONCRETEFLOOR003", slope_material="METAL/METALSTAIR001A", label="z1_boathouse_pier_stair")
     m.add_box((128, -1984, 128), (224, -1856, 192), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z1_boathouse_stair_top")
-    m.add_prop("models/props_2fort/chimney001.mdl", (-480, -1568, 616), angles=(0, 0, 0))
+    m.add_prop("models/props_2fort/chimney001.mdl", (-432, -1568, 624), angles=(0, 0, 0))
     m.add_prop("models/props_farm/air_intake.mdl", (-222, -1568, 496), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_trainyard/awning001.mdl", (-220, -1568, 368), angles=(0, 0, 0), solid=0)
 
@@ -2149,6 +2131,7 @@ def build() -> VMFMap:
         door_width=144,
         door_height=136,
         roof_deck=True,
+        skip_pilaster_sides=("south",),
         label="z1_customs_warehouse",
     )
     m.add_ramp((-768, -1696, 192), (-640, -1312, 368), ascend_toward="+y", material="METAL/FLOORPLATE01", slope_material="METAL/METALSTAIR001A", label="z1_customs_ramp_west")
@@ -2167,18 +2150,19 @@ def build() -> VMFMap:
     # OPEN SEASIDE CARGO QUAY CP 1 ("Freight Quay" — Breaks the gate-over-rail cliché! Zero wall across rail!)
     # Framed by an open-sided cantilevered dockside steel loading canopy on the north cliff + overhead steel sign truss!
     for qx in (-352, -32):
-        _add_detail_box(details, (qx - 16, -544, 192), (qx + 16, -512, 528), "METAL/IBEAM001", label=f"cp1_canopy_col_{qx}")
+        _add_detail_box(details, (qx - 16, -544, 192), (qx + 16, -512, 496), "METAL/IBEAM001", label=f"cp1_canopy_col_{qx}")
     _add_detail_box(details, (-384, -640, 496), (0, -512, 528), "METAL/ISLAND_GANTRY_METAL001", label="cp1_cantilever_canopy")
     _add_steel_truss_span(details, -368, -624, -16, -528, 528, 584, axis="x", bays=4, label="cp1_canopy_truss")
     # Overhead steel gatehouse sign gantry spanning north canopy to Customs Warehouse (Z=520..568 -> +29.5 HU clear above Lil' Chew Chew!)
-    _add_detail_box(details, (8, -544, 192), (44, -512, 568), "METAL/IBEAM001", label="cp1_sign_gantry_col_n")
-    _add_detail_box(details, (8, -1040, 368), (44, -1024, 568), "METAL/IBEAM001", label="cp1_sign_gantry_col_s")
+    _add_detail_box(details, (8, -544, 192), (44, -512, 520), "METAL/IBEAM001", label="cp1_sign_gantry_col_n")
+    _add_detail_box(details, (8, -1040, 368), (44, -1024, 520), "METAL/IBEAM001", label="cp1_sign_gantry_col_s")
     _add_steel_truss_span(details, 20, -1024, 44, -512, 520, 568, axis="y", bays=5, label="cp1_sign_gantry_truss")
     _add_detail_box(details, (-256, -1040, 368), (-128, -1024, 512), "METAL/WALL014B_HARBOR", label="cp1_sign_frame_s")
-    # Primary CP 1 "A" Signboard raised onto substantial gatehouse bracket at (8, -720, 496) (bottom Z=433.2 > 403.7 loco top -> 0 clip, >= 80% LOS!)
+    # Primary CP 1 "A" Signboard mounted on solid steel gantry bracket at (8, -720, 496) (bottom Z=433.2 > 403.7 loco top -> 0 clip, >= 80% LOS!)
+    _add_detail_box(details, (10, -768, 480), (42, -672, 520), "METAL/IBEAM001", label="cp1_sign_gantry_bracket")
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (8, -720, 496), angles=(0, 180, 0), solid=0, skin=0)
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-192, -1020, 464), angles=(0, 90, 0), solid=0, skin=0)
-    m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-192, -528, 448), angles=(0, 270, 0), solid=0, skin=0)
+    m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (-192, -516, 448), angles=(0, 270, 0), solid=0, skin=0)
     _add_light_spot(m, (-192, -720, 464), pitch=-90, yaw=0, color="240 232 205 520")
     m.add_prop("models/props_2fort/tank002.mdl", (-2464, -2008, 256), angles=(0, 90, 0))
     m.add_prop("models/props_c17/concrete_barrier001a.mdl", (-1184, -1344, 192), angles=(0, 0, 0))
@@ -2199,7 +2183,7 @@ def build() -> VMFMap:
     # ==================================================================
     m.add_box((128, -1088, 0), (1152, -512, 192), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_upper_customs_apron")
     m.add_box((576, -1536, 0), (1152, -1088, 192), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_pier_wh_foundation")
-    m.add_box((128, -1472, 0), (224, -1088, 192), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_west_ramp_shoulder")
+    m.add_box((128, -1440, 0), (224, -1088, 192), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_west_ramp_shoulder")
     # Eased 3-segment West Pier Descent Ramp (max dSlope=0.083 -> full multi-wheelbase clearance!)
     m.add_box((224, -1440, 0), (576, -1088, 128), material="CONCRETE/CONCRETEWALL003B", label="z2_west_pier_ramp_base")
     m.add_box((224, -1248, 128), (576, -1088, 152), material="CONCRETE/CONCRETEWALL003B", label="z2_west_pier_ramp_sub")
@@ -2209,7 +2193,7 @@ def build() -> VMFMap:
     m.add_ramp((224, -1440, 128), (576, -1344, 136), ascend_toward="+y", material="CONCRETE/CONCRETEFLOOR007", label="z2_west_pier_descent_ease2")
 
     m.add_box((224, -2048, 0), (576, -1440, 128), material="WOOD/WALL007B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_low_pier_west")
-    m.add_box((128, -2048, 0), (224, -1472, 128), material="WOOD/WALL007B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_low_pier_sw_corner")
+    m.add_box((128, -2048, 0), (224, -1440, 128), material="WOOD/WALL007B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_low_pier_sw_corner")
     m.add_box((576, -2048, 0), (1728, -1536, 128), material="WOOD/WALL007B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_low_pier_south_crane")
     m.add_box((1152, -1536, 0), (1728, -1440, 128), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_low_pier_east_foot")
     # Eased 3-segment East Pier Climb Ramp (max dSlope=0.083 -> full multi-wheelbase clearance!)
@@ -2254,19 +2238,23 @@ def build() -> VMFMap:
     m.add_ramp((1728, -1248, 128), (1856, -1056, 192), ascend_toward="+y", material="WOOD/WOOD_WALL004", slope_material="METAL/METALSTAIR001A", label="z2_east_wharf_stair")
     # Extended north to Y=-256 to completely seal the recessed Z=0 east pierhead pit & widen CP 2 overlook!
     m.add_box((1728, -1056, 0), (1856, -256, 192), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z2_east_wharf_top")
-    # Framed Concrete Flank Portal across East Wharf Top (Y=-896..-800) completing the airtight Zone 2/Zone 3 area split!
+    # Framed Concrete Flank Portal across East Wharf Top (Y=-896..-800)
     m.add_box((1728, -896, 336), (1856, -800, 608), material="CONCRETE/CONCRETEWALL_ISLAND001C", label="z2_east_wharf_portal_header")
-    _add_areaportal(m, (1728, -864, 192), (1856, -832, 336), label="z2_east_wharf_zone_ap")
     m.add_prop("models/props_vehicles/train_flatcar_container_01b.mdl", (1792, -640, 192), angles=(0, 90, 0), solid=6)
     m.add_pickup("health_medium", (1824, -1280, 128))
     m.add_pickup("ammo_medium", (1792, -960, 192))
 
-    # Angled/Chamfered Coastal Quay Aprons & Low-Tide Boat Landing Steps (clear of z1_waterside_exit_e!)
-    for poly, z0, z1, smat, tmat, lbl in (
-        ([(1792, -2048), (1920, -2048), (1920, -1920)], 0, 128, "WOOD/WALL007B", "CONCRETE/CONCRETEFLOOR007", "z2_pier_chamfer_se"),
-        ([(320, -2128), (1664, -2128), (1728, -2048), (256, -2048)], 0, 84, "CONCRETE/CONCRETEWALL003B", "CONCRETE/CONCRETEFLOOR007_HARBOR", "z2_lowtide_apron"),
-    ):
-        details.append(make_prism_brush(poly, z0, z1, side_mat=smat, top_mat=tmat, label=lbl))
+    # Angled Coastal Low-Tide Boat Landing Apron (clear of z1_waterside_exit_e!)
+    details.append(
+        make_prism_brush(
+            [(320, -2128), (1664, -2128), (1728, -2048), (256, -2048)],
+            0,
+            84,
+            side_mat="CONCRETE/CONCRETEWALL003B",
+            top_mat="CONCRETE/CONCRETEFLOOR007_HARBOR",
+            label="z2_lowtide_apron",
+        )
+    )
     _add_detail_box(details, (288, -2048, 128), (1920, -2032, 136), "WOOD/WOOD_WALL004", label="z2_pier_south_coping")
     _add_detail_box(details, (1904, -2032, 128), (1920, -1056, 136), "WOOD/WOOD_WALL004", label="z2_pier_east_coping")
     # Dock cleats placed right along outer water coping (no .phy -> solid=0 non-blocking edge trim!)
@@ -2313,15 +2301,15 @@ def build() -> VMFMap:
     _add_areaportal(m, (1136, -1352, 192), (1152, -1208, 320), label="z2_hall_ap_e_door")
     _add_areaportal(m, (1136, -1408, 336), (1152, -1152, 464), label="z2_hall_ap_e_mezz")
     # Vaulted Hall Roof & Gable (Z=544..624) + Facade Pilasters
-    m.add_box((624, -1552, 544), (1168, -1008, 560), material="METAL/IBEAM001", face_materials={"top": "METAL/IMETAL005"}, label="z2_hall_roof")
-    _add_detail_gable(details, 640, -1536, 1152, -1024, 560, 64, ridge_axis="x", wall_mat=hall_wall, roof_mat="METAL/IMETAL005", overhang=16, label="z2_hall_gable")
-    _add_facade_pilasters(details, 640, -1536, 1152, -1024, 192, 544, mat="METAL/IBEAM001", label="z2_hall_pil")
+    m.add_box((640, -1552, 544), (1168, -1008, 560), material="METAL/IBEAM001", face_materials={"top": "METAL/IMETAL005"}, label="z2_hall_roof")
+    _add_detail_gable(details, 640, -1536, 1152, -1024, 560, 64, ridge_axis="x", wall_mat=hall_wall, roof_mat="METAL/IMETAL005", overhang=0, label="z2_hall_gable")
+    _add_facade_pilasters(details, 640, -1536, 1152, -1024, 192, 544, mat="METAL/IBEAM001", skip_sides=("west",), label="z2_hall_pil")
     # Occupied Interior L-Shaped Mezzanine Balcony (Z=336) + Cantilevered East CP 2 Overlook Catwalk + Exact 1:2 Interior & Exterior Stairs!
     m.add_box((656, -1184, 320), (1136, -1040, 336), material="METAL/IBEAM001", face_materials={"top": "METAL/FLOORPLATE01"}, label="z2_hall_mezz_north")
     m.add_box((1008, -1408, 320), (1136, -1184, 336), material="METAL/IBEAM001", face_materials={"top": "METAL/FLOORPLATE01"}, label="z2_hall_mezz_east")
     m.add_box((1152, -1408, 320), (1216, -1152, 336), material="METAL/IBEAM001", face_materials={"top": "METAL/FLOORPLATE01"}, label="z2_hall_east_balcony")
-    m.add_ramp((656, -1456, 192), (752, -1168, 336), ascend_toward="+y", material="METAL/FLOORPLATE01", slope_material="METAL/METALSTAIR001A", label="z2_hall_mezz_stair_in")
-    _add_stepped_stair_detail(details, (656, -1456, 192), (752, -1168, 336), ascend_toward="+y", label="z2_hall_st_in")
+    m.add_ramp((656, -1456, 192), (752, -1184, 336), ascend_toward="+y", material="METAL/FLOORPLATE01", slope_material="METAL/METALSTAIR001A", label="z2_hall_mezz_stair_in")
+    _add_stepped_stair_detail(details, (656, -1456, 192), (752, -1184, 336), ascend_toward="+y", label="z2_hall_st_in")
     m.add_ramp((720, -1024, 192), (864, -736, 336), ascend_toward="-y", material="METAL/FLOORPLATE01", slope_material="METAL/METALSTAIR001A", label="z2_pier_wh_ramp_north")
     _add_stepped_stair_detail(details, (720, -1024, 192), (864, -736, 336), ascend_toward="-y", label="z2_wh_st_nw")
     # Interior mezzanine railings & East overlook railing
@@ -2408,14 +2396,14 @@ def build() -> VMFMap:
         ridge_axis="y",
         wall_mat="CONCRETE/CONCRETEWALL_ISLAND001C",
         roof_mat="METAL/IMETAL005",
-        overhang=8,
+        overhang=0,
         label="z2_tower_gable",
     )
 
     # Overhead Harbor Pier Archway framing the -Y straight on Z=128 pier (shifted north to Y=-1536..-1440 before R=320 arc!)
     m.add_wall_with_opening(
         (192, -1536, 128),
-        (576, -1440, 496),
+        (560, -1440, 496),
         axis="x",
         opening_center=384,
         opening_width=320,
@@ -2423,8 +2411,8 @@ def build() -> VMFMap:
         material="METAL/WALL014_HARBOR",
         label="z2_west_pier_arch",
     )
-    _add_detail_box(details, (208, -1552, 400), (560, -1424, 424), "METAL/IBEAM001", label="z2_west_pier_lintel")
-    _add_steel_truss_span(details, 192, -1520, 576, -1456, 424, 496, axis="x", bays=4, label="z2_west_pier_truss")
+    _add_detail_box(details, (208, -1552, 396), (552, -1424, 424), "METAL/IBEAM001", label="z2_west_pier_lintel")
+    _add_steel_truss_span(details, 228, -1520, 540, -1456, 424, 500, axis="x", bays=4, label="z2_west_pier_truss")
 
     # Iconic Harbor Container Crane Gantry spanning across the Low-Tide Crane Pier!
     # South legs set on outer low-tide apron Y=-2108..-2060 (>= 220 HU clear of curved pier track!)
@@ -2446,7 +2434,7 @@ def build() -> VMFMap:
     # Covered CP 2 Drydock Gatehouse Hall (sign_wood_cap001 skin=1 -> "B"!)
     m.add_wall_with_opening(
         (1152, -960, 192),
-        (1728, -896, 608),
+        (1728, -896, 576),
         axis="x",
         opening_center=1408,
         opening_width=320,
@@ -2456,7 +2444,7 @@ def build() -> VMFMap:
     )
     m.add_wall_with_opening(
         (1152, -832, 192),
-        (1728, -768, 608),
+        (1728, -768, 576),
         axis="x",
         opening_center=1408,
         opening_width=320,
@@ -2464,11 +2452,9 @@ def build() -> VMFMap:
         material="CONCRETE/CONCRETEWALL_ISLAND001C",
         label="cp2_gatehouse_north",
     )
-    m.add_box((1152, -896, 192), (1216, -832, 608), material="CONCRETE/CONCRETEWALL011", label="cp2_gatehouse_west")
-    m.add_box((1600, -896, 192), (1728, -832, 608), material="CONCRETE/CONCRETEWALL011", label="cp2_gatehouse_east")
+    m.add_box((1152, -896, 192), (1216, -832, 576), material="CONCRETE/CONCRETEWALL011", label="cp2_gatehouse_west")
+    m.add_box((1600, -896, 192), (1728, -832, 576), material="CONCRETE/CONCRETEWALL011", label="cp2_gatehouse_east")
     m.add_box((1152, -960, 576), (1728, -768, 608), material="METAL/IMETAL005", label="cp2_gatehouse_roof")
-    # Zone-splitting thin flush func_areaportal inside CP 2 Gatehouse south portal (touches ONLY Zone 2 & Zone 3!)
-    _add_areaportal(m, (1248, -944, 192), (1568, -912, 448), label="cp2_gatehouse_zone_ap")
     _add_detail_gable(
         details,
         1152,
@@ -2483,7 +2469,6 @@ def build() -> VMFMap:
         overhang=16,
         label="cp2_gatehouse_gable",
     )
-    m.add_box((1152, -848, 608), (1728, -800, 1344), material="TOOLS/TOOLSSKYBOX", label="cp2_gatehouse_vis_curtain")
     _add_light_spot(m, (1408, -864, 560), pitch=-90, yaw=0, color="250 224 176 340")
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (1408, -964, 484), angles=(0, 270, 0), solid=0, skin=1)
     _add_detail_box(details, (1624, -1048, 192), (1648, -1024, 416), "METAL/IBEAM001", label="cp2_east_sign_post")
@@ -2553,7 +2538,7 @@ def build() -> VMFMap:
     m.add_box((320, -512, 0), (960, -496, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_se_w_s")
     m.add_box((320, -368, 0), (960, -352, 768), material="CONCRETE/CONCRETEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_se_div")
     m.add_box((1120, -512, 0), (1152, -384, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_se_e")
-    m.add_box((128, -224, 48), (448, -128, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_nw")
+    m.add_box((128, -224, 48), (448, -128, 352), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_nw")
     m.add_box((640, -352, 0), (768, -224, 768), material="CONCRETE/CONCRETEWALL001A", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_ne_w")
     m.add_box((1120, -384, 0), (1152, -224, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_ne_e")
     m.add_box((640, -224, 48), (768, -128, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_caisson_ne_nw")
@@ -2579,14 +2564,14 @@ def build() -> VMFMap:
     m.add_ramp((832, -352, 128), (960, -224, 192), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR003", slope_material="METAL/METALSTAIR001A", label="z3_east_gal_ramp")
     m.add_box((960, -352, 128), (1120, -224, 192), material="CONCRETE/CONCRETEFLOOR003", label="z3_east_gal_mid_high")
     m.add_box((960, -512, 0), (1120, -352, 192), material="CONCRETE/CONCRETEFLOOR003", label="z3_east_gal_south_floor")
-    m.add_box((768, -352, 352), (1120, -128, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_east_gal_roof_n")
+    m.add_box((768, -352, 352), (1120, -224, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_east_gal_roof_n")
+    m.add_box((768, -224, 352), (928, -128, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_east_gal_roof_n_exit")
     m.add_box((960, -512, 352), (1120, -352, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_east_gal_roof_s")
     _add_areaportal(m, (768, -144, 128), (928, -128, 352), label="z3_east_gal_ap_n")
     _add_areaportal(m, (960, -512, 192), (1120, -496, 352), label="z3_east_gal_ap_s")
     _add_light_spot(m, (848, -288, 344), pitch=-85, yaw=0, color="255 220 165 440")
     _add_light_spot(m, (1040, -368, 344), pitch=-85, yaw=0, color="255 220 165 440")
     m.add_prop("models/props_lights/light_fluorescent_farm.mdl", (1040, -368, 350), angles=(0, 90, 0), solid=0)
-    m.add_box((-608, -480, 768), (1120, -160, 1344), material="TOOLS/TOOLSSKYBOX", label="z3_caisson_vis_curtain")
     _add_light_spot(m, (224, -320, 344), pitch=-85, yaw=0, color="255 220 165 440")
     _add_light_spot(m, (544, -288, 344), pitch=-85, yaw=0, color="255 220 165 440")
     m.add_prop("models/props_lights/light_fluorescent_farm.mdl", (224, -320, 350), angles=(0, 0, 0), solid=0)
@@ -2608,6 +2593,7 @@ def build() -> VMFMap:
 
     # Drained Sunken Concrete Drydock Hull-Bay Floor (Z=48..64 deck) + CARVED Z=-80 SUB-DRYDOCK BILGE ROUTE + WEST PUMP CHAMBER!
     bilge_stair_cutouts = [
+        (-640.0, -224.0, 928.0, -128.0),  # South Caisson foundation strip (covered by Z=48..128/768 caisson masonry!)
         (928.0, -224.0, 1216.0, -64.0),   # East Entry Stairwell (from Drydock Entry Ramp foot Z=64 -> Z=-80)
         (128.0, 32.0, 416.0, 192.0),      # Mid-Drydock Access Stairwell (Z=-80 -> Z=64)
         (-624.0, 1120.0, -480.0, 1408.0), # NW Flank Exit Stairwell BEHIND RED's CP 3 Nest (shifted west for 123+ HU track clearance!)
@@ -2715,7 +2701,8 @@ def build() -> VMFMap:
     # Sealed func_areaportals framing BOTH entrances to the Z=-80 West Sub-Terrace Bilge Pump Chamber!
     _add_areaportal(m, (-640, 256, -80), (-624, 416, 48), label="z3_west_bilge_ap_s")
     _add_areaportal(m, (-640, 640, -80), (-624, 800, 48), label="z3_west_bilge_ap_n")
-    m.add_box((1568, -256, 0), (1664, 1216, 64), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_drydock_hull_floor_east")
+    m.add_box((1568, -256, 0), (1664, 1008, 64), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_drydock_hull_floor_east")
+    m.add_box((1568, 1008, 0), (1632, 1152, 64), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="z3_drydock_hull_floor_east_n")
 
     # 3 Smooth 1:2 Sub-Drydock Bilge Stair Ramps (288 HU run x 144 HU rise = exact 26.6 deg!)
     m.add_ramp((928, -224, -80), (1216, -64, 64), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR003", slope_material="METAL/METALSTAIR001A", label="z3_bilge_ramp_east")
@@ -2761,7 +2748,7 @@ def build() -> VMFMap:
     _add_detail_box(details, (-256, 576, 64), (512, 592, 66), "METAL/METALGRATE013A", label="z3_keel_grate_wn")
     _add_detail_box(details, (1024, 48, 64), (1344, 64, 66), "METAL/METALGRATE013A", label="z3_keel_grate_es")
     _add_detail_box(details, (1024, 256, 64), (1344, 272, 66), "METAL/METALGRATE013A", label="z3_keel_grate_en")
-    for sx in (-64, 448):
+    for sx in (448,):
         details.append(
             make_prism_brush(
                 [(sx - 24, 0), (sx + 24, 0), (sx + 14, 48), (sx - 14, 48)],
@@ -2772,7 +2759,7 @@ def build() -> VMFMap:
                 label=f"z3_shore_s_{sx}",
             )
         )
-    for sx in (-64, 192, 448, 832, 1088):
+    for sx in (-64, 192, 448):
         details.append(
             make_prism_brush(
                 [(sx - 24, 800), (sx + 24, 800), (sx + 32, 832), (sx - 32, 832)],
@@ -2790,9 +2777,8 @@ def build() -> VMFMap:
     m.add_ramp((-128, 64, 64), (0, 192, 128), ascend_toward="-y", material="CONCRETE/CONCRETEFLOOR003", slope_material="METAL/METALSTAIR001A", label="z3_altar_stair_west")
     m.add_ramp((0, 0, 64), (128, 128, 128), ascend_toward="-y", material="CONCRETE/CONCRETEFLOOR003", slope_material="METAL/METALSTAIR001A", label="z3_altar_stair_mid")
 
-    # Tall Drydock North Retaining Massif (Z=64..768 + Skybox VIS Curtain to Z=1344; Y=832..1152!)
+    # Tall Drydock North Retaining Massif (Z=64..768; Y=832..1152!)
     m.add_box((64, 832, 64), (1664, 1152, 768), material="CONCRETE/CONCRETEWALL003", face_materials={"top": "TOOLS/TOOLSNODRAW"}, label="z3_north_retaining_quay")
-    m.add_box((96, 864, 768), (1632, 1120, 1344), material="TOOLS/TOOLSSKYBOX", label="z3_north_quay_vis_curtain")
 
     # Drydock North Scaffolded Flank Catwalk (Z=224) + TWO-STORY NORTH SHIPYARD ASSEMBLY HALL + Pump-Control Gallery!
     m.add_box((192, 640, 208), (688, 832, 224), material="METAL/IBEAM001", face_materials={"top": "METAL/FLOORPLATE01"}, label="z3_north_scaffold_catwalk_w")
@@ -2815,6 +2801,7 @@ def build() -> VMFMap:
         door_width=144,
         door_height=136,
         roof_deck=True,
+        skip_pilaster_sides=("north",),
         light_color="230 238 255 360",
         label="z3_north_assembly_hall",
     )
@@ -2852,17 +2839,17 @@ def build() -> VMFMap:
         door_height=136,
         gable_height=48,
         gable_axis="x",
+        skip_pilaster_sides=("south",),
         light_color="245 228 190 360",
         label="z3_south_hull_warehouse",
     )
-    m.add_box((512, 32, 240), (736, 160, 1344), material="TOOLS/TOOLSSKYBOX", label="z3_south_wh_vis_curtain")
     m.add_pickup("health_small", (624, 96, 64))
     m.add_prop("models/props_farm/welding_machine01.mdl", (544, 48, 64), angles=(0, 45, 0), solid=6)
     m.add_prop("models/props_2fort/miningcrate001.mdl", (704, 48, 64), angles=(0, 15, 0), solid=6)
 
     # Overhead Shipyard Steel Gantry Bridge spanning high above the Diagonal Coastal Quay (columns >= 180 HU clear of track!)
-    _add_detail_box(details, (424, 144, 64), (472, 192, 480), "METAL/IBEAM001", label="z3_diag_gantry_col_s")
-    _add_detail_box(details, (584, 608, 64), (632, 656, 480), "METAL/IBEAM001", label="z3_diag_gantry_col_n")
+    _add_detail_box(details, (424, 144, 64), (472, 192, 464), "METAL/IBEAM001", label="z3_diag_gantry_col_s")
+    _add_detail_box(details, (584, 608, 64), (632, 656, 464), "METAL/IBEAM001", label="z3_diag_gantry_col_n")
     _add_detail_box(details, (424, 144, 464), (632, 656, 512), "METAL/ISLAND_GANTRY_METAL001", label="z3_diag_gantry_beam")
     _add_steel_truss_span(details, 456, 160, 600, 640, 512, 576, axis="y", bays=5, label="z3_diag_gantry_truss")
     m.add_prop("models/props_trainyard/crane_box001.mdl", (528, 400, 512), angles=(0, 20, 0), solid=0)
@@ -3013,11 +3000,11 @@ def build() -> VMFMap:
         door_sides=("west", "east"),
         door_width=144,
         door_height=144,
+        roof_overhang=0.0,
         light_color="252 232 198 380",
         label="z4_slipway_overlook_gallery",
     )
     m.add_box((-64, 1472, 384), (448, 2048, 560), material="BRICK/BRICKWALL004", face_materials={"top": "METAL/IMETAL001"}, label="z4_lower_north_bulkhead_top")
-    m.add_box((-32, 1504, 560), (416, 2016, 1344), material="TOOLS/TOOLSSKYBOX", label="z4_lower_north_vis")
     m.add_pickup("health_medium", (192, 1712, 192))
     m.add_pickup("ammo_medium", (288, 1712, 192))
 
@@ -3040,7 +3027,6 @@ def build() -> VMFMap:
     m.add_ramp((1120, 1184, 192), (1600, 1536, 352), ascend_toward="+x", material="CONCRETE/CONCRETEFLOOR003", slope_material="METAL/METALSTAIR001A", label="z4_insp_flank_ramp")
     m.add_box((960, 1152, 544), (1632, 1568, 576), material="METAL/IMETAL001", label="z4_insp_roof")
     _add_detail_gable(details, 960, 1152, 1632, 1568, 576, 64, ridge_axis="x", wall_mat="BRICK/BRICKWALL004", roof_mat="METAL/IMETAL001", overhang=0, label="z4_insp_gable")
-    m.add_box((992, 1184, 576), (1600, 1536, 1344), material="TOOLS/TOOLSSKYBOX", label="z4_insp_vis_curtain")
     for lx in (1040, 1312, 1536):
         _add_light_spot(m, (lx, 1440, 536), pitch=-90, yaw=0, color="248 232 204 420")
         m.add_prop("models/props_lights/light_fluorescent_farm.mdl", (lx, 1440, 542), angles=(0, 0, 0), solid=0)
@@ -3050,7 +3036,6 @@ def build() -> VMFMap:
     m.add_pickup("ammo_medium", (1696, 1464, 352))
 
     # OFFSET NAVAL GATEHOUSE PORTAL spanning the +X Upper Slipway entry (X=960..1088, centered on Y=1728, 304 x 272 opening!)
-    # Includes flush area-splitting func_areaportal isolating the entire Zone 4 Finale Hangar as its own BSP Area!
     m.add_box((960, 1568, 64), (1088, 2048, 192), material="CONCRETE/CONCRETEWALL002_RED", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="z4_naval_gatehouse_floor")
     m.add_wall_with_opening(
         (960, 1568, 192),
@@ -3062,10 +3047,8 @@ def build() -> VMFMap:
         material="BRICK/BRICKWALL004",
         label="z4_naval_gatehouse",
     )
-    _add_areaportal(m, (1008, 1576, 192), (1040, 1880, 464), label="z4_naval_gatehouse_zone_ap")
-    _add_detail_box(details, (944, 1576, 464), (1088, 1880, 488), "METAL/IBEAM001", label="z4_naval_gate_lintel")
+    _add_detail_box(details, (944, 1572, 460), (1104, 1884, 488), "METAL/IBEAM001", label="z4_naval_gate_lintel")
     _add_detail_gable(details, 960, 1568, 1088, 2048, 608, 72, ridge_axis="y", wall_mat="BRICK/BRICKWALL004", roof_mat="METAL/IMETAL001", overhang=16, label="z4_naval_gate_gable")
-    m.add_box((976, 1568, 608), (1072, 2032, 1344), material="TOOLS/TOOLSSKYBOX", label="z4_gatehouse_vis_curtain")
     _add_light_spot(m, (1024, 1728, 440), pitch=-90, yaw=0, color="252 232 196 480")
     m.add_prop("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (956, 1600, 464), angles=(0, 180, 0), solid=0)
     m.add_prop("models/props_spytech/siren001.mdl", (956, 1896, 496), angles=(0, 180, 0), solid=0)
@@ -3122,8 +3105,8 @@ def build() -> VMFMap:
     # Recessed concrete drydock hull basin (Z=0..160 floor) + Flooded Seawater Well (Z=160..208) + Lethal trigger_hurt!
     m.add_box((2112, -160, 0), (2368, 240, 160), material="CONCRETE/CONCRETEWALL003B", face_materials={"top": "CONCRETE/CONCRETEFLOOR007_HARBOR"}, label="torpedo_bay_floor")
     _add_water_hazard(m, 2112, -160, 2368, 240, 208.0, "torpedo_bay_flooded", base_z=160.0)
-    # Elongated Nautical Steel & Timber Torpedo Launch Cradle flanking the flooded well (func_detail, clear of cart!)
-    for cy in (-112, -32, 48, 128, 192):
+    # Elongated Nautical Steel & Timber Torpedo Launch Cradle flanking the flooded well (func_detail, clear of cart & prow!)
+    for cy in (-64, 16, 96, 176):
         # Angled steel & timber hull-cradle ribs along the flooded torpedo slip
         details.append(
             make_prism_brush(
@@ -3180,10 +3163,10 @@ def build() -> VMFMap:
     m.add_light((2240, 176, 272), color="255 198 135 360")
 
     # Independently Supported Shipyard Torpedo-Hoist Gantry Straddling the Flooded Well (RED-painted steel cab & truss!)
-    _add_detail_box(details, (1968, 192, 352), (2032, 288, 768), "METAL/WALL016E", label="torpedo_gantry_west")
-    _add_detail_box(details, (2448, 192, 352), (2512, 288, 768), "METAL/WALL016E", label="torpedo_gantry_east")
+    _add_detail_box(details, (1968, 192, 352), (2032, 288, 736), "METAL/WALL016E", label="torpedo_gantry_west")
+    _add_detail_box(details, (2448, 192, 352), (2512, 288, 736), "METAL/WALL016E", label="torpedo_gantry_east")
     _add_detail_box(details, (1968, 192, 736), (2512, 288, 784), "METAL/WALL011F", label="torpedo_gantry_beam")
-    _add_detail_box(details, (2400, 192, 624), (2496, 288, 736), "METAL/WALL016E", label="torpedo_gantry_cab")
+    _add_detail_box(details, (2384, 192, 624), (2448, 288, 736), "METAL/WALL016E", label="torpedo_gantry_cab")
     _add_steel_truss_span(details, 1984, 208, 2496, 272, 784, 864, axis="x", bays=6, mat="METAL/WALL016E", label="torpedo_gantry_truss")
     m.add_prop("models/props_trainyard/crane_box001.mdl", (2240, 240, 736), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_mining/cranehook001.mdl", (2240, 240, 620), angles=(0, 90, 0), solid=0)
@@ -3308,6 +3291,8 @@ def build() -> VMFMap:
         door_sides=("west", "south"),
         door_width=160,
         door_height=144,
+        roof_overhang=0.0,
+        skip_pilaster_sides=("north", "east"),
         light_color="245 232 210 380",
         label="z4_torpedo_assembly_bay",
     )
@@ -3315,7 +3300,6 @@ def build() -> VMFMap:
     m.add_box((2400, 1440, 560), (2880, 1920, 768), material="BRICK/BRICKWALL004", label="z4_hangar_blast_upper")
     # NE Magazine trimmed north of Y=1760 so East Courtyard North Doorway (Y=1520..1680) stays 100% open & walkable!
     m.add_box((2880, 1760, 352), (2944, 1920, 768), material="BRICK/BRICKWALL004", label="z4_hangar_ne_magazine")
-    m.add_box((2432, 1472, 800), (2912, 2016, 1344), material="TOOLS/TOOLSSKYBOX", label="z4_hangar_bulkhead_vis")
     m.add_pickup("health_medium", (2640, 1680, 352))
     m.add_pickup("ammo_medium", (2752, 1680, 352))
     m.add_wall_with_opening(
@@ -3328,25 +3312,23 @@ def build() -> VMFMap:
         material="BRICK/BRICKWALL004",
         label="z4_hangar_truss_arch",
     )
-    _add_detail_box(details, (2072, 896, 608), (2408, 1024, 632), "METAL/WALL016E", label="z4_hangar_arch_lintel")
-    _add_detail_box(details, (1920, 896, 704), (2624, 1024, 752), "METAL/WALL011F", label="z4_hangar_arch_red_fascia")
+    _add_detail_box(details, (2072, 896, 604), (2408, 1024, 632), "METAL/WALL016E", label="z4_hangar_arch_lintel")
+    _add_detail_box(details, (1916, 896, 704), (2628, 1024, 752), "METAL/WALL011F", label="z4_hangar_arch_red_fascia")
     # Prominent CP 4 "D" (`RED Cart`, skin=3) Signboards mounted cleanly ABOVE Hangar Archway lintel (>= 75% LOS!)
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (2240, 1016, 668), angles=(0, 90, 0), solid=0, skin=3)
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (2240, 904, 668), angles=(0, 270, 0), solid=0, skin=3)
     # Warm Brick Naval Workshop Bay tucked against West Hangar Wall (X=1920..2048, Y=352..768 -> 192 HU clear of X=2240 track!)
-    m.add_box((1920, 352, 352), (2048, 384, 528), material="BRICK/BRICKWALL004", label="z4_west_workshop_s")
-    m.add_box((1920, 736, 352), (2048, 768, 528), material="BRICK/BRICKWALL004", label="z4_west_workshop_n")
+    m.add_box((1920, 352, 352), (2048, 384, 512), material="BRICK/BRICKWALL004", label="z4_west_workshop_s")
+    m.add_box((1920, 736, 352), (2048, 768, 512), material="BRICK/BRICKWALL004", label="z4_west_workshop_n")
     m.add_box((1920, 352, 512), (2048, 768, 536), material="WOOD/WALL003", face_materials={"top": "METAL/IMETAL001"}, label="z4_west_workshop_canopy")
     _add_detail_box(details, (2032, 384, 352), (2048, 400, 512), "METAL/WALL016E", label="z4_west_workshop_post_s")
     _add_detail_box(details, (2032, 720, 352), (2048, 736, 512), "METAL/WALL016E", label="z4_west_workshop_post_n")
     _add_light_spot(m, (1984, 560, 504), pitch=-90, yaw=0, color="255 218 168 380")
     m.add_prop("models/props_farm/welding_machine01.mdl", (1968, 624, 352), angles=(0, 0, 0), solid=6)
     m.add_prop("models/props_farm/tools_rack.mdl", (1924, 560, 420), angles=(0, 0, 0), solid=0)
-    # Hangar East Wall pierced by TWO screened doorways (with areaportals!) into the Zone 4 East Naval Supply Courtyard (>512 HU off-track flank!)
+    # Hangar East Wall pierced by TWO screened doorways into the open-air Zone 4 East Naval Supply Courtyard (>512 HU off-track flank!)
     m.add_wall_with_opening((2944, 320, 352), (3008, 1024, 832), axis="y", opening_center=448, opening_width=160, opening_height=160, material="BRICK/BRICKWALL004", label="z4_hangar_east_wall_s")
     m.add_wall_with_opening((2944, 1024, 352), (3008, 2048, 832), axis="y", opening_center=1600, opening_width=160, opening_height=160, material="BRICK/BRICKWALL004", label="z4_hangar_east_wall_n")
-    _add_areaportal(m, (2944, 368, 352), (3008, 528, 512), label="z4_east_courtyard_ap_s")
-    _add_areaportal(m, (2944, 1520, 352), (3008, 1680, 512), label="z4_east_courtyard_ap_n")
     # Zone 4 East Naval Radar & Supply Courtyard (X=3008..3552, Y=320..2048, Z=352) + 30 SEWN PLAYABLE DISPLACEMENT TILES!
     m.add_box((2944, 320, 0), (3552, 2048, 336), material="CONCRETE/CONCRETEWALL002_RED", label="z4_east_courtyard_sub")
     _add_slab_with_cutouts(
@@ -3413,8 +3395,6 @@ def build() -> VMFMap:
         label="disp_play_z4_yard_north",
     )
     m.add_box((3008, 304, 352), (3552, 336, 672), material="BRICK/WALL029", label="z4_east_courtyard_south_wall")
-    m.add_box((2960, 320, 832), (2992, 2240, 1344), material="TOOLS/TOOLSSKYBOX", label="z4_hangar_east_vis_curtain")
-    m.add_box((2992, 320, 672), (3680, 336, 1344), material="TOOLS/TOOLSSKYBOX", label="z4_east_courtyard_south_vis")
     m.add_box((3008, 960, 352), (3360, 1024, 672), material="BRICK/WALL028", label="z4_east_courtyard_baffle")
     m.add_box((3200, 1408, 352), (3552, 1472, 608), material="COALMINES/RED_WALL3_MIDDLE", label="z4_east_courtyard_baffle_n")
     # Containers cleanly centered in open south & north yards (>= 192 HU walk lanes clear of both courtyard baffles!)
@@ -3430,8 +3410,7 @@ def build() -> VMFMap:
     m.add_pickup("ammo_medium", (3136, 1472, 352))
     m.add_box((1920, 912, 768), (2944, 2048, 800), material="METAL/IMETAL001", label="z4_hangar_north_roof")
     _add_detail_gable(details, 1920, 912, 2944, 2048, 800, 96, ridge_axis="y", wall_mat="BRICK/BRICKWALL004", roof_mat="METAL/IMETAL001", overhang=16, label="z4_hangar_north_gable")
-    m.add_box((1952, 928, 800), (2912, 992, 1344), material="TOOLS/TOOLSSKYBOX", label="z4_hangar_arch_vis_curtain")
-    _add_steel_truss_span(details, 1936, 1168, 2928, 1200, 704, 768, axis="x", bays=6, mat="METAL/WALL016E", label="z4_hangar_truss_1184")
+    _add_steel_truss_span(details, 1936, 1168, 2928, 1200, 680, 744, axis="x", bays=6, mat="METAL/WALL016E", label="z4_hangar_truss_1184")
     for hx in (2112, 2496):
         _add_light_spot(m, (hx, 1184, 700), pitch=-90, yaw=0, color="248 230 198 500")
         m.add_prop("models/props_lights/light_fluorescent_farm.mdl", (hx, 1184, 766), angles=(0, 0, 0), solid=0)
@@ -3448,10 +3427,13 @@ def build() -> VMFMap:
 
     # RED CLIFFSIDE RADAR DEFENDER BALCONY (Z=512) + RECOGNIZABLE RED NAVAL OPERATIONS TOWER OVERLOOKING THE MOVING CRADLE!
     m.add_box((1920, -576, 0), (2592, -256, 512), material="BRICK/BRICKWALL004", face_materials={"top": "METAL/FLOORPLATE01"}, label="red_radar_balcony")
-    m.add_box((1920, -576, 512), (2592, -448, 768), material="BRICK/BRICKWALL004", label="red_radar_balcony_backwall")
+    # Split backwall cleanly around red_ops_tower cab (X=2048..2432, Z=640..840) so cab interior is open & zero Z-fighting!
+    m.add_box((1920, -576, 512), (2048, -448, 768), material="BRICK/BRICKWALL004", label="red_radar_balcony_backwall_w")
+    m.add_box((2048, -576, 512), (2432, -448, 640), material="BRICK/BRICKWALL004", label="red_radar_balcony_backwall_c")
+    m.add_box((2432, -576, 512), (2592, -448, 768), material="BRICK/BRICKWALL004", label="red_radar_balcony_backwall_e")
     # Towering RED Drydock Operations Control Cab cantilevered cleanly above Z=640..848 (leaves Z=512 balcony 100% walkable underneath!)
-    m.add_box((2032, -464, 512), (2080, -384, 640), material="BRICK/BRICKWALL004D", label="red_ops_tower_pier_w")
-    m.add_box((2400, -464, 512), (2448, -384, 640), material="BRICK/BRICKWALL004D", label="red_ops_tower_pier_e")
+    m.add_box((2032, -448, 512), (2080, -384, 640), material="BRICK/BRICKWALL004D", label="red_ops_tower_pier_w")
+    m.add_box((2400, -448, 512), (2448, -384, 640), material="BRICK/BRICKWALL004D", label="red_ops_tower_pier_e")
     m.add_box((2048, -576, 640), (2432, -352, 672), material="METAL/WALL016E", label="red_ops_tower_deck")
     # Recessed observation cab walls (west/east/south solid RED-painted steel + north glazed lookout mullions!)
     m.add_box((2048, -576, 672), (2096, -352, 816), material="METAL/WALL011F", label="red_ops_tower_wall_w")
@@ -3467,10 +3449,10 @@ def build() -> VMFMap:
     m.add_prop("models/props_spytech/radar_top001.mdl", (2240, -464, 888), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_spytech/siren001.mdl", (2064, -348, 796), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_spytech/siren001.mdl", (2416, -348, 796), angles=(0, 90, 0), solid=0)
-    m.add_prop("models/props_2fort/chimney003.mdl", (2112, -528, 864), angles=(0, 0, 0), solid=0)
+    m.add_prop("models/props_2fort/chimney003.mdl", (2112, -464, 888), angles=(0, 0, 0), solid=0)
     m.add_prop("models/props_spytech/computer_wall02.mdl", (2160, -520, 672), angles=(0, 90, 0), solid=0)
     m.add_prop("models/props_spytech/computer_wall04.mdl", (2288, -520, 672), angles=(0, 90, 0), solid=0)
-    m.add_box((2592, -576, 0), (3104, -256, 352), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="red_exit2_vestibule_floor")
+    m.add_box((2592, -576, 0), (2944, -256, 352), material="CONCRETE/CONCRETEWALL011", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="red_exit2_vestibule_floor")
     m.add_ramp((2592, -448, 352), (2912, -288, 512), ascend_toward="-x", material="METAL/FLOORPLATE01", slope_material="METAL/METALSTAIR001A", label="red_exit2_balcony_ramp")
     _add_stepped_stair_detail(details, (2592, -448, 352), (2912, -288, 512), ascend_toward="-x", label="red_ex2_st")
     m.add_box((2592, -576, 352), (3104, -448, 672), material="BRICK/BRICKWALL004", label="red_exit2_wall_south")
@@ -3489,7 +3471,20 @@ def build() -> VMFMap:
     m.add_prop("models/props_gameplay/sign_wood_cap001.mdl", (2240, -258, 580), angles=(0, 90, 0), solid=0, skin=3)
 
     # RED FINAL SPAWN — "NAVAL COMMAND BUNKER" (X=3136..3488, >= 192 HU flat aprons outside BOTH exits!)
-    m.add_box((2944, -576, 0), (3552, 320, 352), material="CONCRETE/CONCRETEWALL002_RED", face_materials={"top": "CONCRETE/CONCRETEFLOOR007"}, label="red_bunker_foundation")
+    m.add_box((2944, -576, 0), (3552, 320, 320), material="CONCRETE/CONCRETEWALL002_RED", label="red_bunker_foundation_sub")
+    _add_slab_with_cutouts(
+        m,
+        2944.0,
+        -576.0,
+        3552.0,
+        320.0,
+        320.0,
+        352.0,
+        [(3104.0, -544.0, 3520.0, 224.0)],
+        material="CONCRETE/CONCRETEWALL002_RED",
+        face_materials={"top": "CONCRETE/CONCRETEFLOOR007"},
+        label="red_bunker_foundation",
+    )
     red_finale_room = _add_multi_exit_spawn_room(
         m,
         details,
@@ -3513,6 +3508,7 @@ def build() -> VMFMap:
         start_disabled=True,
         gable_axis="y",
         gable_height=64.0,
+        add_floor=True,
     )
     m.vmf.add_entity(
         Entity(
@@ -3528,7 +3524,7 @@ def build() -> VMFMap:
     _add_light_spot(m, (2960, 80, 560), pitch=-85, yaw=180, color="248 230 198 420")
     _add_light_spot(m, (2976, -368, 640), pitch=-85, yaw=180, color="248 230 198 420")
     m.add_prop("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (2820, 80, 448), angles=(0, 0, 0), solid=0)
-    m.add_prop("models/props_2fort/fire_extinguisher.mdl", (3096, 224, 396), angles=(0, 180, 0), solid=0)
+    m.add_prop("models/props_2fort/fire_extinguisher.mdl", (3102, 180, 396), angles=(0, 180, 0), solid=0)
 
     # RED CLIFFSIDE RADAR TOWER LANDMARK crowning the SE headland (cleanly atop Z=880 headland!)
     m.add_box((2496, -928, 880), (2944, -576, 1024), material="CONCRETE/COMPUTERWALL005A", face_materials={"top": "METAL/IMETAL003"}, label="red_radar_tower_bunker")
@@ -3543,7 +3539,7 @@ def build() -> VMFMap:
     m.add_prop("models/props_spytech/computer_wall03.mdl", (2176, -440, 512), angles=(0, 90, 0))
     m.add_prop("models/props_spytech/computer_wall04.mdl", (2240, -440, 512), angles=(0, 90, 0))
     m.add_prop("models/props_spytech/computer_wall05.mdl", (2304, -440, 512), angles=(0, 90, 0))
-    m.add_prop("models/props_spytech/control_room_console01.mdl", (2020, -412, 512), angles=(0, 90, 0))
+    m.add_prop("models/props_spytech/control_room_console01.mdl", (1984, -412, 512), angles=(0, 90, 0))
     m.add_prop("models/props_spytech/control_room_console02.mdl", (2464, -416, 512), angles=(0, 90, 0))
     m.add_prop("models/props_spytech/control_room_console03.mdl", (2784, 768, 512), angles=(0, 180, 0))
     m.add_prop("models/props_spytech/control_room_console04.mdl", (2784, 928, 512), angles=(0, 180, 0))
@@ -3576,7 +3572,7 @@ def build() -> VMFMap:
     for dmdl, dpos, dang, dsolid in (
         ("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (-2368, -1538, 360), (0, 270, 0), 0),
         ("models/props_gameplay/sign_gameplay01_witharrow_l.mdl", (-1212, -1088, 320), (0, 0, 0), 0),
-        ("models/props_gameplay/sign_gameplay01.mdl", (-1600, -1968, 384), (0, 180, 0), 0),
+        ("models/props_gameplay/sign_gameplay01.mdl", (-1666, -1984, 384), (0, 180, 0), 0),
         ("models/props_farm/conduit02.mdl", (-2368, -1534, 320), (0, 270, 0), 0),
         ("models/props_farm/conduit_pipe01.mdl", (-1856, -1534, 288), (0, 270, 0), 0),
         ("models/props_2fort/oildrum.mdl", (-2656, -2016, 256), (0, 15, 0), 6),
@@ -3607,10 +3603,10 @@ def build() -> VMFMap:
         ("models/props_lights/lamp001.mdl", (1248, -964, 448), (0, 270, 0), 0),
         ("models/props_lights/lamp001.mdl", (1568, -964, 448), (0, 270, 0), 0),
         ("models/props_2fort/chimney006.mdl", (1408, -864, 668), (0, 0, 0), 0),
-        ("models/props_2fort/fire_extinguisher.mdl", (658, -1120, 224), (0, 0, 0), 0),
+        ("models/props_2fort/fire_extinguisher.mdl", (784, -1042, 236), (0, 270, 0), 0),
         ("models/props_mining/sign001.mdl", (1648, -1024, 192), (0, 180, 0), 6),
         ("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (-508, 512, 264), (0, 0, 0), 0),
-        ("models/props_gameplay/sign_gameplay01_witharrow_l.mdl", (1596, 640, 208), (0, 180, 0), 0),
+        ("models/props_gameplay/sign_gameplay01_witharrow_r.mdl", (1488, 542, 208), (0, 270, 0), 0),
         ("models/props_gameplay/sign_gameplay01.mdl", (624, 196, 204), (0, 90, 0), 0),
         ("models/props_mining/bridge_support01.mdl", (1232, -256, 64), (0, 0, 0), 6),
         ("models/props_mining/bridge_support01.mdl", (1584, -256, 64), (0, 180, 0), 6),
@@ -3641,8 +3637,8 @@ def build() -> VMFMap:
         ("models/props_mining/support_wall001a.mdl", (1924, 320, 352), (0, 0, 0), 0),
         ("models/props_2fort/window004.mdl", (2940, 768, 608), (0, 180, 0), 0),
         ("models/props_2fort/window004.mdl", (2940, 944, 608), (0, 180, 0), 0),
-        ("models/props_2fort/chimney006.mdl", (2240, 1184, 864), (0, 0, 0), 0),
-        ("models/props_2fort/chimney006.mdl", (2560, 1184, 864), (0, 0, 0), 0),
+        ("models/props_2fort/chimney006.mdl", (2432, 1184, 896), (0, 0, 0), 0),
+        ("models/props_2fort/chimney006.mdl", (2432, 1568, 896), (0, 0, 0), 0),
         ("models/props_farm/concrete_block001.mdl", (2080, 832, 352), (0, 90, 0), 6),
         ("models/props_hydro/metal_barrier01.mdl", (2528, 832, 352 + 64), (0, 180, 0), 6),
         ("models/props_2fort/locker001.mdl", (3464, 96, 352), (0, 180, 0), 6),
@@ -4149,51 +4145,55 @@ def build() -> VMFMap:
     # 11B. RICH FUNC_DETAIL SHIPYARD STEELWORK, RIBS, BUTTRESSES & TRUSS PASS
     # (STRICTLY OUTSIDE ALL RESERVED CART & WALKWAY VOLUMES!)
     # ==================================================================
-    for rx in range(-2240, -1408, 128):
-        _add_detail_box(details, (rx - 6, -1536, 384), (rx + 6, -1344, 398), "METAL/IBEAM001", label=f"z1_shed_rib_{rx}")
-        _add_detail_box(details, (rx - 8, -2064, 240), (rx + 8, -2056, 260), "METAL/METALTRIM01", label=f"z1_qu_bol_{rx}")
-    for rx in range(-608, 128, 96):
-        _add_detail_box(details, (rx - 6, -1312, 336), (rx + 6, -1024, 352), "METAL/IBEAM001", label=f"z1_cw_rib_{rx}")
+    for rx in range(-2240, -1856, 128):
+        _add_detail_box(details, (rx - 6, -1520, 368), (rx + 6, -1360, 384), "METAL/IBEAM001", label=f"z1_shed_rib_{rx}")
+    for rx in range(-2240, -1856, 128):
+        _add_detail_box(details, (rx - 8, -2064, 256), (rx + 8, -2056, 276), "METAL/METALTRIM01", label=f"z1_qu_bol_{rx}")
+    for rx in range(-608, 112, 96):
+        _add_detail_box(details, (rx - 6, -1296, 336), (rx + 6, -1040, 352), "METAL/IBEAM001", label=f"z1_cw_rib_{rx}")
         # Keep eave brackets Z=352..364 (non-coplanar with Z=368 roof deck -> 0 VRAD degenerate faces!)
         _add_detail_box(details, (rx - 4, -1024, 352), (rx + 4, -996, 364), "METAL/IBEAM002", label=f"z1_cw_eave_{rx}")
-    _add_steel_truss_span(details, -2800, -1984, -2776, -1600, 448, 496, axis="y", bays=5, label="z1_depot_fascia_truss")
+    _add_steel_truss_span(details, -2784, -1984, -2760, -1600, 448, 496, axis="y", bays=5, label="z1_depot_fascia_truss")
 
     for ky in range(-2208, -1504, 96):
-        _add_detail_box(details, (704, ky - 6, 596), (1088, ky + 6, 608), "METAL/IBEAM002", label=f"z2_crane_rib_{ky}")
-    _add_detail_box(details, (992, -1680, 528), (1088, -1584, 608), "METAL/WALL014B_HARBOR", label="z2_crane_cab")
-    _add_detail_box(details, (696, -2240, 608), (1096, -2228, 744), "METAL/ISLAND_GANTRY_METAL001", label="z2_crane_jib_end")
+        _add_detail_box(details, (768, ky - 6, 596), (1024, ky + 6, 608), "METAL/IBEAM002", label=f"z2_crane_rib_{ky}")
+    _add_detail_box(details, (992, -1712, 528), (1088, -1616, 596), "METAL/WALL014B_HARBOR", label="z2_crane_cab")
+    _add_detail_box(details, (696, -2252, 608), (1096, -2240, 744), "METAL/ISLAND_GANTRY_METAL001", label="z2_crane_jib_end")
     for px in range(256, 1696, 96):
-        _add_detail_box(details, (px - 6, -2056, 64), (px + 6, -2048, 128), "WOOD/WOOD_WALL004", label=f"z2_fender_s_{px}")
+        _add_detail_box(details, (px - 6, -2056, 84), (px + 6, -2048, 128), "WOOD/WOOD_WALL004", label=f"z2_fender_s_{px}")
     for py in range(-1984, -1472, 96):
-        _add_detail_box(details, (1728, py - 6, 64), (1736, py + 6, 128), "WOOD/WOOD_WALL004", label=f"z2_fender_e_{py}")
-    for rx in range(672, 1152, 80):
+        _add_detail_box(details, (1920, py - 6, 64), (1928, py + 6, 128), "WOOD/WOOD_WALL004", label=f"z2_fender_e_{py}")
+    for rx in range(672, 1136, 80):
         _add_detail_box(details, (rx - 6, -1520, 528), (rx + 6, -1040, 544), "METAL/IBEAM001", label=f"z2_hall_rafter_{rx}")
-    _add_steel_truss_span(details, 640, -1544, 1152, -1528, 528, 560, axis="x", bays=6, label="z2_hall_south_eave_truss")
+    _add_steel_truss_span(details, 640, -1564, 1152, -1544, 508, 544, axis="x", bays=6, label="z2_hall_south_eave_truss")
 
     # Zone 3 Drydock ribs — strictly clear of the sweeping diagonal coastal quay & both shipyard warehouses!
-    for dx in range(-256, 512, 128):
+    for dx in range(256, 512, 128):
         _add_detail_box(details, (dx - 8, 0, 64), (dx + 8, 16, 128), "CONCRETE/CONCRETEWALL011", label=f"z3_altar_rib_{dx}")
-    for sx in range(224, 688, 96):
+    for sx in (288, 368, 528, 608):
         _add_detail_box(details, (sx - 6, 644, 192), (sx + 6, 832, 208), "METAL/IBEAM001", label=f"z3_cat_joist_{sx}")
     for sx in range(224, 1216, 96):
-        _add_detail_box(details, (sx - 4, 824, 224), (sx + 4, 831, 512), "METAL/IBEAM002", label=f"z3_north_pilaster_{sx}")
+        pil_z0 = 384 if 640 <= sx <= 1216 else 224
+        _add_detail_box(details, (sx - 4, 824, pil_z0), (sx + 4, 831, 512), "METAL/IBEAM002", label=f"z3_north_pilaster_{sx}")
     for sy in range(-128, 0, 64):
         _add_detail_box(details, (1152, sy - 6, 64), (1168, sy + 6, 480), "METAL/IBEAM001", label=f"z3_caisson_rib_{sy}")
     _add_steel_truss_span(details, 256, 656, 672, 668, 160, 190, axis="x", bays=4, label="z3_catwalk_under_truss")
-    _add_steel_truss_span(details, 1216, -768, 1232, -256, 208, 256, axis="y", bays=5, label="z3_entry_rail_w")
-    _add_steel_truss_span(details, 1584, -768, 1600, -256, 208, 256, axis="y", bays=5, label="z3_entry_rail_e")
+    _add_steel_truss_span(details, 1216, -764, 1232, -256, 208, 256, axis="y", bays=5, label="z3_entry_rail_w")
+    _add_steel_truss_span(details, 1584, -764, 1600, -256, 208, 256, axis="y", bays=5, label="z3_entry_rail_e")
 
-    # Zone 4 Slipway pilasters & RED Hangar Steel Columns (west hangar cols ONLY south of Y=1008!)
+    # Zone 4 Slipway parapet bollards & RED Hangar Steel Columns (strictly non-overlapping with ramps, arch & mezzanine!)
     for slx in range(1120, 1696, 128):
-        _add_detail_box(details, (slx - 8, 1888, 192), (slx + 8, 1904, 368), "CONCRETE/CONCRETEWALL002E_RED", label=f"z4_slip_pil_n_{slx}")
-    for hy in range(-192, 992, 128):
-        _add_detail_box(details, (1920, hy - 8, 352), (1936, hy + 8, 768), "METAL/WALL016E", label=f"z4_hangar_col_w_{hy}")
+        _add_detail_box(details, (slx - 8, 1892, 368), (slx + 8, 1908, 396), "CONCRETE/CONCRETEWALL002E_RED", label=f"z4_slip_pil_n_{slx}")
+    for hy in range(192, 896, 128):
+        col_z0 = 536 if 352 <= hy <= 768 else 352
+        _add_detail_box(details, (1920, hy - 8, col_z0), (1936, hy + 8, 768), "METAL/WALL016E", label=f"z4_hangar_col_w_{hy}")
     for hy in range(640, 1504, 128):
-        _add_detail_box(details, (2928, hy - 8, 352), (2944, hy + 8, 768), "METAL/WALL016E", label=f"z4_hangar_col_e_{hy}")
+        col_z0 = 512 if hy <= 1024 else 352
+        _add_detail_box(details, (2928, hy - 8, col_z0), (2944, hy + 8, 768), "METAL/WALL016E", label=f"z4_hangar_col_e_{hy}")
     for hx in range(2048, 2944, 128):
-        _add_detail_box(details, (hx - 6, 912, 744), (hx + 6, 1392, 768), "METAL/WALL011F", label=f"z4_hangar_purlin_{hx}")
-    _add_steel_truss_span(details, 2496, -584, 2944, -568, 992, 1040, axis="x", bays=5, mat="METAL/WALL016E", label="radar_bunker_collar_n")
-    _add_steel_truss_span(details, 2496, -936, 2944, -920, 992, 1040, axis="x", bays=5, mat="METAL/WALL016E", label="radar_bunker_collar_s")
+        _add_detail_box(details, (hx - 6, 1008, 744), (hx + 6, 1392, 768), "METAL/WALL011F", label=f"z4_hangar_purlin_{hx}")
+    _add_steel_truss_span(details, 2492, -576, 2948, -556, 992, 1036, axis="x", bays=5, mat="METAL/WALL016E", label="radar_bunker_collar_n")
+    _add_steel_truss_span(details, 2492, -948, 2948, -928, 992, 1036, axis="x", bays=5, mat="METAL/WALL016E", label="radar_bunker_collar_s")
 
     add_func_detail(m, details)
 
