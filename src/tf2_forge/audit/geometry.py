@@ -1570,6 +1570,19 @@ def audit_geometry(
         if attached:
             continue
 
+        # Terrain-planted / sunk prop check: if a displacement surface passes through
+        # the prop's vertical extent at its origin or XY center (not bounding-box corners,
+        # so a tree canopy touching a hillside doesn't excuse a floating trunk), treat as supported.
+        origin_disp_z = _highest_disp_z(p.origin[0], p.origin[1])
+        planted_z: float | None = None
+        for dz_cand in (origin_disp_z, disp_z):
+            if dz_cand is not None and (bottom_z - 12.0) <= dz_cand <= (top_z + 2.0):
+                if planted_z is None or dz_cand > planted_z:
+                    planted_z = dz_cand
+        if planted_z is not None:
+            prop_support_z[pi] = planted_z
+            continue
+
         # Sample downward support rays across the prop's horizontal footprint
         hx = max(2.0, (p.world_max[0] - p.world_min[0]) * 0.35)
         hy = max(2.0, (p.world_max[1] - p.world_min[1]) * 0.35)
@@ -1735,6 +1748,117 @@ def audit_geometry(
             )
 
     timings_ms["cover_collision"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    # ------------------------------------------------------------------
+    # Stage 7b: Stair-entry clearance check (from add_stairs metadata)
+    # ------------------------------------------------------------------
+    t0 = time.perf_counter()
+    stair_specs = getattr(vmf, "stair_specs", None) or []
+    for spec in stair_specs:
+        s_lo = spec["mins"]
+        s_hi = spec["maxs"]
+        ascend = spec["ascend_toward"]
+        s_label = str(spec.get("label") or "stairs")
+        own_ids = set(spec.get("brush_ids") or ())
+        lane_w = 48.0
+        lane_d = 48.0
+        lane_h = 78.0  # from z+4 to z+82 (clears flush floor/deck slabs)
+        along_x = ascend in ("+x", "-x")
+        width = (s_hi[1] - s_lo[1]) if along_x else (s_hi[0] - s_lo[0])
+
+        # Compute foot and top landing probes just outside the stair ends.
+        # `dir_sign` points uphill along the stair axis.
+        dir_sign = 1.0 if ascend.startswith("+") else -1.0
+        ends: list[tuple[str, float, float, float]] = []
+        if along_x:
+            foot_edge = s_lo[0] if dir_sign > 0 else s_hi[0]
+            top_edge = s_hi[0] if dir_sign > 0 else s_lo[0]
+            ends.append(("foot", foot_edge, -dir_sign, s_lo[2]))
+            ends.append(("top", top_edge, dir_sign, s_hi[2]))
+        else:
+            foot_edge = s_lo[1] if dir_sign > 0 else s_hi[1]
+            top_edge = s_hi[1] if dir_sign > 0 else s_lo[1]
+            ends.append(("foot", foot_edge, -dir_sign, s_lo[2]))
+            ends.append(("top", top_edge, dir_sign, s_hi[2]))
+
+        perp_lo = s_lo[1] if along_x else s_lo[0]
+        perp_hi = s_hi[1] if along_x else s_hi[0]
+        if width <= lane_w + 1.0:
+            lane_centers = [(perp_lo + perp_hi) * 0.5]
+        else:
+            half_w = lane_w * 0.5
+            lane_centers = [
+                (perp_lo + perp_hi) * 0.5,
+                perp_lo + half_w,
+                perp_hi - half_w,
+            ]
+
+        for end_name, edge_coord, out_dir, z_base in ends:
+            # Start 2 HU past the stair edge (or past clip_lead at foot) so flush riser doesn't touch.
+            lead_pad = float(spec.get("clip_lead_hu", 0.0)) if end_name == "foot" else 0.0
+            a0 = edge_coord + out_dir * (lead_pad + 2.0)
+            a1 = a0 + out_dir * lane_d
+            ax0, ax1 = (a0, a1) if a0 < a1 else (a1, a0)
+            z0_box = z_base + 4.0
+            z1_box = z_base + 4.0 + lane_h
+
+            any_lane_clear = False
+            first_blocker: str | None = None
+            for pc in lane_centers:
+                p0, p1 = pc - lane_w * 0.5, pc + lane_w * 0.5
+                box_lo = (ax0, p0, z0_box) if along_x else (p0, ax0, z0_box)
+                box_hi = (ax1, p1, z1_box) if along_x else (p1, ax1, z1_box)
+                probe_obb = OBB(
+                    center=((box_lo[0] + box_hi[0]) * 0.5, (box_lo[1] + box_hi[1]) * 0.5, (box_lo[2] + box_hi[2]) * 0.5),
+                    half_extents=((box_hi[0] - box_lo[0]) * 0.5, (box_hi[1] - box_lo[1]) * 0.5, (box_hi[2] - box_lo[2]) * 0.5),
+                    axes=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+                    world_min=box_lo,
+                    world_max=box_hi,
+                )
+                blocked_by: str | None = None
+                for ci in collision_grid_3d.query(box_lo, box_hi):
+                    cb = collision_brushes[ci]
+                    if cb.brush_id in own_ids:
+                        continue
+                    if cb.label and (cb.label == s_label or cb.label.startswith(f"{s_label}_")):
+                        continue
+                    if obb_intersects_brush(probe_obb, cb, margin=1.0) > 1.0:
+                        blocked_by = cb.label or f"brush#{cb.brush_id}"
+                        break
+                if blocked_by is None:
+                    any_lane_clear = True
+                    break
+                if first_blocker is None:
+                    first_blocker = blocked_by
+
+            if not any_lane_clear:
+                mid_p = (perp_lo + perp_hi) * 0.5
+                pos = (
+                    ((ax0 + ax1) * 0.5, mid_p, z_base + 36.0)
+                    if along_x
+                    else (mid_p, (ax0 + ax1) * 0.5, z_base + 36.0)
+                )
+                raw_findings.append(
+                    _RawFinding(
+                        code="GEO_STAIR_WALL_BLOCKED",
+                        severity="warning",
+                        message=(
+                            f"Stair '{s_label}' {end_name} landing has no 48x48x82 HU clear entry "
+                            f"(blocked by {first_blocker})."
+                        ),
+                        pos=_round_pos(pos),
+                        subject=s_label,
+                        related=[first_blocker] if first_blocker else [],
+                        parameters={
+                            "stair": s_label,
+                            "end": end_name,
+                            "blocker": first_blocker,
+                        },
+                        group_key=f"stair:{s_label}:{end_name}",
+                        rank_metric=100.0,
+                    )
+                )
+    timings_ms["stair_clearance"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ------------------------------------------------------------------
     # Stage 8: Group duplicate findings & assemble report

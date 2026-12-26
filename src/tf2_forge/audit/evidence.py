@@ -24,7 +24,7 @@ def fingerprint(install: TF2Install, *, tools=()) -> str:
     # Isolate changes in the renderer from changes in the compiler.
     sources = [package / name for name in ("assets.py", "bsp.py", "config.py", "vpk.py")]
     if tools:
-        sources += [package / "maps" / "compiler.py"]
+        sources += [package / "maps" / name for name in ("compiler.py", "content.py", "pack.py")]
     else:
         sources += [package / "render_material.py"] + sorted(
             p for p in (package / "studio").glob("*.py") if p.name != "walk.py"

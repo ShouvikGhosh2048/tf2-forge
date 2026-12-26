@@ -57,6 +57,111 @@ class MapBuilder:
         return f"{prefix}_{idx}"
 
     # ------------------------------------------------------------------
+    # Custom content declarations (built & packed during compile/check)
+    # ------------------------------------------------------------------
+
+    def custom_material(
+        self,
+        name: str,
+        *,
+        image: str | Path | None = None,
+        rgba: tuple[int, int, bytes] | None = None,
+        color: tuple[int, ...] | None = None,
+        namespace: str = "custom",
+        shader: str = "LightmappedGeneric",
+        surfaceprop: str = "concrete",
+        params: dict[str, str] | None = None,
+        clamp: bool = False,
+        mipmaps: bool = True,
+        normal: bool = False,
+    ) -> str:
+        """Declare a custom VTF/VMT material and return its Hammer material path.
+
+        No tools run during `build()`; `maps build` / `maps check` / `maps finish` compile
+        and pack the material into the BSP automatically.
+        """
+        from tf2_forge.maps.content import CustomMaterialSpec
+
+        spec = CustomMaterialSpec(
+            name=name,
+            namespace=namespace,
+            image=Path(image) if image is not None else None,
+            rgba=rgba,
+            color=color,
+            shader=shader,
+            surfaceprop=surfaceprop,
+            params=dict(params or {}),
+            clamp=clamp,
+            mipmaps=mipmaps,
+            normal=normal,
+        )
+        self.vmf.custom_assets.append(spec)
+        return spec.material_path
+
+    def custom_skybox(
+        self,
+        name: str,
+        faces: dict[str, str | Path | tuple[int, int, bytes] | tuple[int, ...]],
+        *,
+        set_skyname: bool = True,
+    ) -> str:
+        """Declare a 6-face custom skybox (`rt`, `lf`, `bk`, `ft`, `up`, `dn`) and return its skyname."""
+        from tf2_forge.maps.content import CustomSkyboxSpec
+
+        norm_faces = {
+            k: (Path(v) if isinstance(v, str) else v)
+            for k, v in faces.items()
+        }
+        spec = CustomSkyboxSpec(name=name, faces=norm_faces)
+        self.vmf.custom_assets.append(spec)
+        if set_skyname:
+            self.vmf.skyname = spec.skyname
+        return spec.skyname
+
+    def custom_model(
+        self,
+        name: str,
+        source: str | Path | Any,
+        *,
+        height: float,
+        namespace: str = "custom",
+        collision: Literal["none", "box", "hull"] | str | Path = "hull",
+        static: bool = True,
+        surfaceprop: str = "default",
+        materials: dict[str, str | Path | tuple[int, int, bytes] | tuple[int, ...]] | None = None,
+        yaw_offset_deg: float = 0.0,
+        center_origin: bool = False,
+    ) -> str:
+        """Declare a custom `.mdl` prop from `.obj`, `.glb`/`.gltf`, or `MeshData` and return its model path.
+
+        `height` (HU) is required so source units are always scaled explicitly.
+        """
+        from tf2_forge.maps.content import CustomModelSpec
+
+        src_obj = Path(source) if isinstance(source, str) else source
+        col_obj: Any = collision
+        if isinstance(collision, str) and collision not in ("none", "box", "hull"):
+            col_obj = Path(collision)
+        norm_mats = {
+            k: (Path(v) if isinstance(v, str) else v)
+            for k, v in (materials or {}).items()
+        }
+        spec = CustomModelSpec(
+            name=name,
+            source=src_obj,
+            height=float(height),
+            namespace=namespace,
+            collision=col_obj,
+            static=static,
+            surfaceprop=surfaceprop,
+            materials=norm_mats,
+            yaw_offset_deg=float(yaw_offset_deg),
+            center_origin=center_origin,
+        )
+        self.vmf.custom_assets.append(spec)
+        return spec.model_path
+
+    # ------------------------------------------------------------------
     # World geometry
     # ------------------------------------------------------------------
 

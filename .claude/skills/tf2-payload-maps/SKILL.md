@@ -80,9 +80,9 @@ Give each leg a different question: cross open ground, clear a floor above, hold
 
 **Let the ground act on the cart at every point.** A straight, level rail through a point makes a street, whatever stands beside it. Bend around a solid working mass, or change the level with a cut, bank or bridge players also use. A climb between points does not make either fight different. If a grade is meant to roll the cart back, wire that and confirm it in the report.
 
-At a turn, show a destination above or beyond the near mass, then hide it again. The track should bend because something real is in the way.
+At a turn, show a destination above or beyond the near mass, then hide it again. The track should bend because something real is in the way. Draw the bend at the size of that thing. A wide arc follows a hillside and a tight one turns a building corner. A route made only of right angles reads as a grid.
 
-**Shape the edge with the ground.** Bring the far side of a yard inward in steps, vary its height and pass it behind or under a building. Slope or facet nearby rock and spill it onto the floor. A row of square-topped boxes is still a wall.
+**Shape the edge with the ground.** Bring the far side of a yard inward in steps, vary its height and pass it behind or under a building. Slope or facet nearby rock and spill it onto the floor. A row of square-topped boxes is still a wall. Outdoors, build it in three layers: ground a player can touch, trees or rock just past the clip, then a far shape in the skybox. Thin the trees where a route or landmark must show.
 
 ## 4. Design each fight in section
 
@@ -105,10 +105,13 @@ Working sizes:
 - Player: 48 wide, 82 tall. Steps up 18. A doorway people fight through wants 128 or more. A cart opening needs the cart plus a player on each side.
 - A floor 128 to 192 above the cart threatens and is still reachable by stair. At 64 it is a dock. Above about 256, ask who can fight back.
 - A sentry reaches 1,100. Write down which entrances one at the hold can cover.
+- Leave 64 or more clear at the foot and top of every stair, and more where a fight crosses it. Put the landing on the plan before the stair.
 
 **Make the sides unequal on purpose.** Give one flank distance, one danger and one a drop that cannot be undone. High ground needs at least two ways up, one usable by the team that does not own it.
 
-**A flank is real when it changes a facing.** Walk it and stop where the defender first has to turn. A path that rejoins in front of the hold is another front lane. One that is quicker and safer than the cart way is the main route by mistake.
+**Roofs are floors for the classes that can reach them.** Decide what each one sees, how it is answered and where a player drops off. If it beats every hold, lower it, break its sightline or add cover below. Do not clip it to avoid the question.
+
+**A flank is real when it changes a facing.** Walk it and stop where the defender first has to turn. A path that rejoins in front of the hold is another front lane. One that is quicker and safer than the cart way is the main route by mistake. Look for a flank on each side of the cart. They should differ in cost, and one hold should not watch both exits.
 
 **Break long views with useful things**: an occupied building, a grade, a parked vehicle, a corner. Long views are fine when the watched player has cover and a way to threaten the watcher.
 
@@ -116,13 +119,15 @@ Working sizes:
 
 One capture event should switch room, doors, spawn points, resupply and eviction together. Give each room exits that lead to different fights, out of view of the enemy's best hold, and face spawning players toward one. Leave RED a covered way to fall back.
 
+A spawn is the first room a player reads. Show the team, the way out and one sign of the work done here. Windows look onto a real view or stay shuttered, never black. Use a gate that opens once for setup and a solid door that closes behind players everywhere else.
+
 Put health and ammo where you want a decision. A pickup on a flank pays the player who takes it. One inside a hold makes the hold last. Large pickups belong low, exposed or halfway. Pits need a visible way out for both teams, or an obvious kill.
 
 For each mover write: before, after, who gains, who loses. If everyone already had a quicker way, it is spectacle. Stronger changes swap a route, expose old cover or move a hold. Keep a fixed alternative so a late or blocked mover cannot stop the round. Let the final destruction undo the big shape, in the last-stop view.
 
 ## 6. Build it as if someone had to
 
-**Start with the ground.** It fills most of a player's view. Rail bed, floor and wall foot need a transition: a shallow cut, bank, kerb, drain or sculpted blend. A flat strip of a second material with square corners reads as carpet. Carry the outdoor surface indoors only where weather would.
+**Start with the ground.** It fills most of a player's view. Rail bed, floor and wall foot need a transition: a shallow cut, bank, kerb, drain or sculpted blend. A flat strip of a second material with square corners reads as carpet. Carry the outdoor surface indoors only where weather would. Where a floor meets terrain, one of them wins: sink the ground a few units under the slab or stop it at the edge. Two surfaces at the same height flicker.
 
 **Outline before surface.** Show the main object as one plain dark shape. If it could be a crate or a cannon, fix the form: round things need enough sides, thin parts need to look thin. Then keep its surface quiet. Bold stripes, patterned metal and bright hotspots break up a good outline and cannot rescue a poor one. Look at each material at its built size.
 
@@ -137,7 +142,7 @@ Decide openings once, with exact edges, and make wall cut, frame, trim, clip, la
 Pick a small family from one shipped palette: one ground, one masonry, one cladding, one structural metal or timber, one accent. Give the accent a meaning and keep it off everything else. Let building types shift toward RED as the cart advances.
 
 1. **Sun and sky.** Low enough to throw building shadows across the track (pitch `-30` to `-45`). Keep `light_environment` grounded to shipped TF2 ranges (sun `500`–`800`, ambient `200`–`380`, warm sunlit value against cool shadow) so shade still shows a player's shape without washing out concrete or desert walls.
-2. **Tonemap and bloom (mandatory).** Always place an `env_tonemap_controller` (`builder.add_tonemap_controller(...)`). Without one, Source defaults to `auto_exposure_max=2.0` and `bloom_scale=1.0`, which blows out outdoor highlights and neon. Valve maps cap exposure tightly (`pl_upward`: `0.5`–`0.8`, bloom `0.5`; `pl_badwater` / `cp_dustbowl`: `0.7`–`1.1`, bloom `0.3`; `koth_harvest_final`: `0.6`–`1.0`, bloom `0.3`). Target `auto_exposure_min=0.6`–`0.7`, `auto_exposure_max=0.85`–`1.1`, and `bloom_scale=0.25`–`0.4`, prefer grounded mid-tone dirt/timber/brick/concrete albedos over bright pale walls in direct sun, and match overall brightness to your shipped review sheet.
+2. **Exposure.** Keep the kit's tonemap defaults, then match brightness to your shipped sheet by changing materials and sun. Prefer mid-tone ground and walls over pale ones in direct sun.
 3. **Dark frame, lit target.** Shade the near portal and light the ground or wall behind the next decision.
 4. **Fixtures.** Interior light comes from a visible lamp, window or furnace. Pool it at doors, stairs and holds, and light the wall behind a hold so defenders read as silhouettes. Avoid stacking oversized unlit/neon surfaces outdoors.
 5. **Fog.** Thin the far layer until near, middle and far separate.

@@ -243,6 +243,7 @@ def launch_or_reload_map(
     rcon_password: str | None = None,
     rcon_port: int = 27015,
     reload_timeout: float = 6.0,
+    public: bool = False,
     experiment_cfg: str | None = None,
 ) -> LaunchResult:
     """Launch TF2 into `map_name`, or hot-reload via `-hijack` if TF2 is already running."""
@@ -322,7 +323,8 @@ def launch_or_reload_map(
                 rcon_password=rcon_password,
             )
             diagnostics.extend(_check_nav_status(install, map_name, dest_bsp, bots))
-            cmd = [str(exe), "-game", "tf", "-hijack", "+map", map_name, "+exec", PLAY_CFG_NAME]
+            sv_lan = "0" if public else "1"
+            cmd = [str(exe), "-game", "tf", "-hijack", "+sv_lan", sv_lan, "+map", map_name, "+exec", PLAY_CFG_NAME]
             subprocess.run(cmd, check=False, capture_output=True, timeout=10)
             return LaunchResult(
                 ok=True,
@@ -354,7 +356,8 @@ def launch_or_reload_map(
         from tf2_forge.server.capture import tf2_hijack_lock
 
         with tf2_hijack_lock():
-            cmd = [str(exe), "-game", "tf", "-hijack", "+map", map_name, "+exec", PLAY_CFG_NAME]
+            sv_lan = "0" if public else "1"
+            cmd = [str(exe), "-game", "tf", "-hijack", "+sv_lan", sv_lan, "+map", map_name, "+exec", PLAY_CFG_NAME]
             subprocess.run(cmd, check=False, capture_output=True, timeout=10)
         return LaunchResult(
             ok=True,
@@ -395,7 +398,7 @@ def launch_or_reload_map(
         )
     if cheats:
         launch_args.extend(["+sv_cheats", "1"])
-    launch_args.extend(["+map", map_name, "+exec", PLAY_CFG_NAME])
+    launch_args.extend(["+sv_lan", "0" if public else "1", "+map", map_name, "+exec", PLAY_CFG_NAME])
 
     steam_exe = steam_executable(install)
     if steam_exe is not None:

@@ -677,7 +677,7 @@ def _generate_via_hijack(
             if reload_map:
                 res.state = "loading_map"
                 res.state_history.append("loading_map")
-                cfgs.append(_send_hijack_cfg(install, ["tf_bot_quota 0", "sv_cheats 1", f"map {map_name}"]))
+                cfgs.append(_send_hijack_cfg(install, ["tf_bot_quota 0", "sv_cheats 1", "sv_lan 1", f"map {map_name}"]))
                 # Wait for the map load to finish by probing with an echo marker.
                 time.sleep(1.2)
                 load_deadline = time.monotonic() + 30.0

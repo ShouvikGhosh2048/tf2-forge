@@ -1015,6 +1015,7 @@ def cmd_play(args: argparse.Namespace) -> int:
         insecure=args.insecure,
         rcon_password=args.rcon_password,
         rcon_port=args.rcon_port,
+        public=args.public,
     )
 
     if args.json:
@@ -1790,6 +1791,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_play.add_argument("--width", type=int, default=1280, help="Window width in windowed mode (default: 1280).")
     p_play.add_argument("--height", type=int, default=720, help="Window height in windowed mode (default: 720).")
     p_play.add_argument("--insecure", action="store_true", help="Pass -insecure (disables VAC for local dev).")
+    p_play.add_argument(
+        "--public",
+        action="store_true",
+        help="Send +sv_lan 0 instead of the default +sv_lan 1 before +map.",
+    )
     p_play.add_argument(
         "--rcon-password",
         default=None,

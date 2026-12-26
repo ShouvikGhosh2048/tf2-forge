@@ -480,8 +480,11 @@ def _collect_static_solids(
     fs: Any | None,
     track_lo: np.ndarray,
     track_hi: np.ndarray,
-) -> tuple[list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, str]], list[tuple[np.ndarray, np.ndarray]]]:
-    """Collect world brushes + solid static props near the track bounding box, plus displacement AABBs for bed checks."""
+) -> tuple[
+    list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, str]],
+    list[tuple[np.ndarray, np.ndarray, np.ndarray]],
+]:
+    """Collect world brushes + solid static props near the track bounding box, plus displacement grids for bed checks."""
     solids: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, str]] = []
     zero = np.zeros(3, dtype=np.float64)
 
@@ -535,32 +538,54 @@ def _collect_static_solids(
                     solids.append((q_lo, q_hi, pl[0], pl[1], f"prop:{base_name} ({o[0]:.0f},{o[1]:.0f},{o[2]:.0f})"))
 
     # Displacements overlapping track corridor (used for bed support check)
-    disp_boxes: list[tuple[np.ndarray, np.ndarray]] = []
-    disps = bsp.dispinfo()
-    if disps:
-        DV = bsp.dispverts()
-        F = bsp.faces()
-        V = bsp.vertexes()
-        E = bsp.edges()
-        S = bsp.surfedges()
-        for d in disps:
-            f = F[d["mapface"]]
-            P = bsp.face_verts(f, V, E, S).astype(np.float64)
-            if not _aabb_overlap(P.min(0) - 64.0, P.max(0) + 64.0, track_lo, track_hi):
-                continue
-            s_pt = np.array(d["start"], dtype=np.float64)
-            k = int(np.linalg.norm(P - s_pt, axis=1).argmin())
-            P = np.roll(P, -k, axis=0)
-            n = 2 ** d["power"] + 1
-            dv = DV[d["vert_start"] : d["vert_start"] + n * n]
-            t = np.linspace(0.0, 1.0, n)
-            vv, uu = np.meshgrid(t, t, indexing="ij")
-            uu, vv = uu.ravel()[:, None], vv.ravel()[:, None]
-            base = (P[0] * (1.0 - vv) + P[1] * vv) * (1.0 - uu) + (P[3] * (1.0 - vv) + P[2] * vv) * uu
-            W = base + dv["vec"].astype(np.float64) * dv["dist"].astype(np.float64)[:, None]
-            disp_boxes.append((W.min(0), W.max(0)))
+    xy_pad = 64.0
+    xy_bounds = (
+        (float(track_lo[0]) - xy_pad, float(track_lo[1]) - xy_pad),
+        (float(track_hi[0]) + xy_pad, float(track_hi[1]) + xy_pad),
+    )
+    disp_grids: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    for W, dlo, dhi in bsp.displacement_grids(xy_bounds=xy_bounds):
+        if _aabb_overlap(dlo, dhi, track_lo, track_hi):
+            disp_grids.append((W, dlo, dhi))
 
-    return solids, disp_boxes
+    return solids, disp_grids
+
+
+def _point_in_tri_xy_z(x: float, y: float, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float | None:
+    v0x, v0y = float(b[0] - a[0]), float(b[1] - a[1])
+    v1x, v1y = float(c[0] - a[0]), float(c[1] - a[1])
+    denom = v0x * v1y - v1x * v0y
+    if abs(denom) < 1e-8:
+        return None
+    px, py = x - float(a[0]), y - float(a[1])
+    inv = 1.0 / denom
+    u = (px * v1y - v1x * py) * inv
+    v = (v0x * py - px * v0y) * inv
+    if u >= -1e-4 and v >= -1e-4 and (u + v) <= 1.0 + 1e-4:
+        return float(a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]))
+    return None
+
+
+def _disp_grid_z_at(W: np.ndarray, x: float, y: float) -> float | None:
+    """Return highest exact displaced triangle Z at `(x, y)` inside vertex grid `W` of shape `(n, n, 3)`."""
+    n = W.shape[0]
+    best: float | None = None
+    for r in range(n - 1):
+        for c in range(n - 1):
+            p00 = W[r, c]
+            p10 = W[r + 1, c]
+            p11 = W[r + 1, c + 1]
+            p01 = W[r, c + 1]
+            if x < min(p00[0], p10[0], p11[0], p01[0]) - 0.1 or x > max(p00[0], p10[0], p11[0], p01[0]) + 0.1:
+                continue
+            if y < min(p00[1], p10[1], p11[1], p01[1]) - 0.1 or y > max(p00[1], p10[1], p11[1], p01[1]) + 0.1:
+                continue
+            tris = ((p00, p10, p11), (p00, p11, p01)) if ((r + c) & 1) == 0 else ((p00, p10, p01), (p01, p10, p11))
+            for ta, tb, tc in tris:
+                z = _point_in_tri_xy_z(x, y, ta, tb, tc)
+                if z is not None and (best is None or z > best):
+                    best = z
+    return best
 
 
 def _collect_dynamic_solids(
@@ -630,7 +655,7 @@ def analyze_cart_clearance_and_bed(
     track_hi = pts.max(0) + hull_radius
 
     B = Brushes(bsp)
-    static_solids, disp_boxes = _collect_static_solids(bsp, B, fs, track_lo, track_hi)
+    static_solids, disp_grids = _collect_static_solids(bsp, B, fs, track_lo, track_hi)
 
     # Identify trigger_hurt volumes near the finale so intentional death pits don't trigger bed warnings
     models = bsp.models()
@@ -727,10 +752,23 @@ def analyze_cart_clearance_and_bed(
                 probe_lo = np.array([p0[0] - 28.0, p0[1] - 28.0, bed_z - 56.0], dtype=np.float64)
                 probe_hi = np.array([p0[0] + 28.0, p0[1] + 28.0, bed_z + 12.0], dtype=np.float64)
                 has_bed = bool(solids) and ((LO <= probe_hi).all(1) & (HI >= probe_lo).all(1)).any()
-                if not has_bed and disp_boxes:
-                    for dlo, dhi in disp_boxes:
-                        if _aabb_overlap(probe_lo, probe_hi, dlo, dhi):
-                            has_bed = True
+                if not has_bed and disp_grids:
+                    px0, py0 = float(p0[0]), float(p0[1])
+                    for W, dlo, dhi in disp_grids:
+                        if not _aabb_overlap(probe_lo, probe_hi, dlo, dhi):
+                            continue
+                        for sx, sy in (
+                            (px0, py0),
+                            (px0 - 20.0, py0),
+                            (px0 + 20.0, py0),
+                            (px0, py0 - 20.0),
+                            (px0, py0 + 20.0),
+                        ):
+                            dz = _disp_grid_z_at(W, sx, sy)
+                            if dz is not None and (bed_z - 56.0) <= dz <= (bed_z + 18.0):
+                                has_bed = True
+                                break
+                        if has_bed:
                             break
                 if not has_bed:
                     missing_bed_nodes.append((chain[i].name, p0, stage_label))

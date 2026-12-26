@@ -1112,6 +1112,16 @@ def add_stairs(
             add_railing(builder, rpts, material=rail_material, detail=detail, label=f"{label}_rail_{rside}")
         )
 
+    builder.vmf.stair_specs.append(
+        {
+            "label": label,
+            "mins": (float(x0), float(y0), float(z0)),
+            "maxs": (float(x1), float(y1), float(z1)),
+            "ascend_toward": ascend_toward,
+            "clip_lead_hu": float(run) if (include_clip and clip_lead) else 0.0,
+        }
+    )
+
     return {"steps": step_brushes, "clips": clip_brushes, "rails": rail_brushes}
 
 
@@ -1363,6 +1373,34 @@ def _is_solid_visual_brush(brush: Brush) -> bool:
     return any(not s.material.upper().startswith("TOOLS/") for s in brush.sides)
 
 
+def _has_displacement(brush: Brush) -> bool:
+    return any(s.dispinfo is not None for s in brush.sides)
+
+
+def _cached_displacements(builder: MapBuilder) -> list[Any]:
+    """Return cached DisplacementSurface objects for `builder.vmf.world_brushes`."""
+    from tf2_forge.audit.geo_math import extract_brush_planes_and_faces, extract_displacement_surface
+
+    key = (id(builder.vmf), len(builder.vmf.world_brushes))
+    cached = getattr(builder, "_kit_disp_cache", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    disps: list[Any] = []
+    for idx, br in enumerate(builder.vmf.world_brushes):
+        if not _has_displacement(br):
+            continue
+        _is_box, _planes, faces, _verts, _bmin, _bmax = extract_brush_planes_and_faces(br)
+        disp_sides = [s for s in br.sides if s.dispinfo is not None]
+        disp_faces = [f for f in faces if f.is_disp]
+        for side, face in zip(disp_sides, disp_faces):
+            assert side.dispinfo is not None
+            surf = extract_displacement_surface(f"w{idx}", br.label or f"w{idx}", face, side.dispinfo)
+            if surf is not None:
+                disps.append(surf)
+    setattr(builder, "_kit_disp_cache", (key, disps))
+    return disps
+
+
 def floor_height_at(
     builder: MapBuilder,
     x: float,
@@ -1371,11 +1409,15 @@ def floor_height_at(
     below_z: float = 1e9,
     include_detail: bool = True,
 ) -> float | None:
-    """Find the highest solid brush surface at ``(x, y)`` strictly below ``below_z``.
+    """Find the highest solid brush or displacement surface at ``(x, y)`` strictly below ``below_z``.
 
-    Works accurately on axis-aligned boxes, sloped wedges/ramps, and extruded prisms.
+    Works accurately on axis-aligned boxes, sloped wedges/ramps, extruded prisms, and
+    sculpted displacement terrain (ignoring a displaced brush's flat base face).
     Ignores ``TOOLS/*`` brushes (clips, triggers, skybox).
     """
+    from tf2_forge.audit.geo_math import disp_height_at
+
+    fx, fy = float(x), float(y)
     candidates: list[Brush] = list(builder.vmf.world_brushes)
     if include_detail:
         for ent in builder.vmf.entities:
@@ -1384,13 +1426,20 @@ def floor_height_at(
 
     best: float | None = None
     for br in candidates:
-        if not _is_solid_visual_brush(br):
+        if not _is_solid_visual_brush(br) or _has_displacement(br):
             continue
-        top_z = _brush_top_z_at(br, float(x), float(y))
+        top_z = _brush_top_z_at(br, fx, fy)
         if top_z is None or top_z >= below_z - 1e-3:
             continue
         if best is None or top_z > best:
             best = top_z
+
+    for disp in _cached_displacements(builder):
+        dz = disp_height_at(disp, fx, fy)
+        if dz is None or dz >= below_z - 1e-3:
+            continue
+        if best is None or dz > best:
+            best = dz
     return best
 
 
@@ -1493,6 +1542,53 @@ class TrackPlan:
     def turn_right(self, deg: float = 90.0) -> TrackPlan:
         return self.turn(-abs(deg))
 
+    def arc(
+        self,
+        radius: float,
+        degrees: float,
+        *,
+        dz: float = 0.0,
+        max_chord: float = 64.0,
+    ) -> TrackPlan:
+        """Sweep a circular arc of ``radius`` HU through ``degrees`` (+CCW/left, -CW/right).
+
+        Emits chords <= ``max_chord`` HU with joint angles < 23 deg so ``add_payload_system``
+        lays smooth organic rail bends without sharp-corner fillet distortion or Z overshoot.
+        """
+        r = float(radius)
+        deg = float(degrees)
+        if r < 96.0:
+            raise ValueError(f"TrackPlan.arc radius must be >= 96 HU, got {radius}.")
+        if abs(deg) < 1e-3:
+            raise ValueError("TrackPlan.arc degrees must be non-zero.")
+        if max_chord <= 0.0:
+            raise ValueError(f"TrackPlan.arc max_chord must be positive, got {max_chord}.")
+
+        arc_len = abs(math.radians(deg)) * r
+        n_by_chord = math.ceil(arc_len / min(max_chord, 64.0))
+        n_by_angle = math.ceil(abs(deg) / 20.0)  # < 23° per joint avoids sharp-corner filleting
+        steps = max(2, n_by_chord, n_by_angle)
+
+        sign = 1.0 if deg > 0.0 else -1.0
+        h0 = math.radians(self._heading)
+        # Center of turning circle lies perpendicular to initial heading
+        x0, y0, z0 = self._points[-1]
+        cx = x0 - sign * math.sin(h0) * r
+        cy = y0 + sign * math.cos(h0) * r
+        start_ang = math.atan2(y0 - cy, x0 - cx)
+        total_rad = math.radians(deg)
+
+        for i in range(1, steps + 1):
+            frac = i / steps
+            ang = start_ang + total_rad * frac
+            nx = round(cx + math.cos(ang) * r, 2)
+            ny = round(cy + math.sin(ang) * r, 2)
+            nz = round(z0 + dz * frac, 2)
+            self._points.append((nx, ny, nz))
+
+        self._heading = (self._heading + deg) % 360.0
+        return self
+
     def point(self, pt: Vec3) -> TrackPlan:
         """Append an explicit waypoint and update heading from the segment direction."""
         nxt = (float(pt[0]), float(pt[1]), float(pt[2]))
@@ -1548,6 +1644,7 @@ class SpawnExit:
     z0: float | None = None
     z1: float | None = None
     kind: ExitKind = "door"
+    gate_style: Literal["auto", "solid", "grate"] = "auto"
     door_material: str = "METAL/METALDOOR001"
     door_speed: float | None = None
     movedir: str = "-90 0 0"
@@ -1562,6 +1659,8 @@ class SpawnExit:
             raise ValueError(f"SpawnExit span must have a1 > a0, got ({self.a0}, {self.a1}).")
         if self.kind not in ("door", "setup_gate", "open"):
             raise ValueError(f"Unsupported SpawnExit.kind {self.kind!r}; expected 'door', 'setup_gate', or 'open'.")
+        if self.gate_style not in ("auto", "solid", "grate"):
+            raise ValueError(f"Unsupported SpawnExit.gate_style {self.gate_style!r}; expected 'auto', 'solid', or 'grate'.")
         if self.z0 is not None and self.z1 is not None and self.z1 <= self.z0 + 1e-4:
             raise ValueError(f"SpawnExit height must have z1 > z0, got ({self.z0}, {self.z1}).")
         if self.trigger_reach <= 0.0:
@@ -1793,11 +1892,11 @@ def add_multi_exit_spawn(
     min_spawn_spacing: float = 64.0,
     wall_margin: float = 48.0,
     wall_thickness: float = 32.0,
-    wall_material: str = "CONCRETE/CONCRETEWALL011",
+    wall_material: str | None = None,
     inner_material: str | None = None,
-    floor_material: str = "CONCRETE/CONCRETEFLOOR002",
-    ceiling_material: str = "METAL/IMETAL005",
-    frame_material: str = "METAL/IBEAM001",
+    floor_material: str | None = None,
+    ceiling_material: str | None = None,
+    frame_material: str | None = None,
     windows: Sequence[Opening] = (),
     lockers: Sequence[ResupplySpec] | None = None,
     auto_resupply: bool = True,
@@ -1806,7 +1905,7 @@ def add_multi_exit_spawn(
     build_shell: bool = True,
     start_disabled: bool = False,
     lock_during_setup: bool = False,
-    light_color: str = "255 245 225 280",
+    light_color: str | None = None,
 ) -> SpawnRoom:
     """Build a safe, multi-exit TF2 spawn room with unclamped spaced spawn slots.
 
@@ -1844,6 +1943,22 @@ def add_multi_exit_spawn(
     dis_str = "1" if start_disabled else "0"
     trig_dis_str = "1" if (start_disabled or lock_during_setup) else "0"
 
+    # Team-aware defaults when caller leaves materials / light_color unset (`None`)
+    if team == "blu":
+        wall_mat = wall_material or "METAL/WALL011B"
+        inner_mat = inner_material or "CONCRETE/CONCRETEWALL011"
+        floor_mat = floor_material or "CONCRETE/CONCRETEFLOOR002"
+        ceil_mat = ceiling_material or "METAL/IMETAL005"
+        frame_mat = frame_material or "METAL/IBEAM001"
+        lamp_color = light_color or "222 236 255 340"
+    else:
+        wall_mat = wall_material or "WOOD/WOOD_WALL002"
+        inner_mat = inner_material or "WOOD/WOOD_FLOOR002"
+        floor_mat = floor_material or "WOOD/WOOD_FLOOR001"
+        ceil_mat = ceiling_material or "WOOD/WOOD_BEAM03"
+        frame_mat = frame_material or "WOOD/WOOD_BEAM03"
+        lamp_color = light_color or "255 218 168 340"
+
     # Validate exits against room interior span and check for overlaps on each side
     resolved_exits: list[tuple[SpawnExit, float, float]] = []
     by_side_spans: dict[WallSide, list[tuple[float, float]]] = {"n": [], "s": [], "e": [], "w": []}
@@ -1880,7 +1995,7 @@ def add_multi_exit_spawn(
                     z1=ez1,
                     frame=ex.frame,
                     sill=False,
-                    frame_material=frame_material,
+                    frame_material=frame_mat,
                     label=ex.label or f"{name}_exit_{idx}",
                 )
             )
@@ -1891,12 +2006,12 @@ def add_multi_exit_spawn(
             (x1 + t, y1 + t, z1),
             wall_thickness=t,
             openings=shell_openings,
-            wall_material=wall_material,
-            inner_material=inner_material or wall_material,
-            frame_material=frame_material,
-            floor_material=floor_material if include_floor else None,
+            wall_material=wall_mat,
+            inner_material=inner_mat,
+            frame_material=frame_mat,
+            floor_material=floor_mat if include_floor else None,
             floor_thickness=t,
-            roof_material=ceiling_material,
+            roof_material=ceil_mat,
             roof_thickness=t,
             label=name,
         )
@@ -1988,22 +2103,109 @@ def add_multi_exit_spawn(
             )
             default_spd = 140.0 if ex.kind == "setup_gate" else 500.0
             spd = ex.door_speed if ex.door_speed is not None else default_spd
-            builder.vmf.add_entity(
-                Entity(
+            opening_w = ex.a1 - ex.a0
+            opening_h = ez1 - ez0
+            # Shipped door_grate002_top/bottom models are ~122.6 HU wide x ~80.5 HU tall each (~128x160 opening).
+            grate_compatible = (116.0 <= opening_w <= 132.0) and (152.0 <= opening_h <= 168.0)
+            if ex.gate_style == "grate":
+                if ex.kind != "setup_gate":
+                    raise ValueError(
+                        f"SpawnExit {ex.label!r} uses gate_style='grate' with kind={ex.kind!r}; "
+                        "split grates are only supported for kind='setup_gate'."
+                    )
+                if not grate_compatible:
+                    raise ValueError(
+                        f"SpawnExit {ex.label!r} requested gate_style='grate' on a "
+                        f"{opening_w:.0f}x{opening_h:.0f} HU opening, but door_grate002 fits ~128x160 HU "
+                        "(width 116..132, height 152..168). Resize the exit or use gate_style='solid'/'auto'."
+                    )
+            use_grate = (ex.kind == "setup_gate") and (
+                ex.gate_style == "grate" or (ex.gate_style == "auto" and grate_compatible)
+            )
+            if use_grate:
+                # Valve split setup gate: top grate slides up (-90 0 0), bottom grate slides down (90 0 0)
+                mid_z = (ez0 + ez1) * 0.5
+                top_lo = (d_lo[0], d_lo[1], mid_z)
+                top_hi = (d_hi[0], d_hi[1], ez1)
+                bot_lo = (d_lo[0], d_lo[1], ez0)
+                bot_hi = (d_hi[0], d_hi[1], mid_z)
+                bot_name = f"{d_name}_bottom"
+                d_cx = (d_lo[0] + d_hi[0]) * 0.5
+                d_cy = (d_lo[1] + d_hi[1]) * 0.5
+                prop_yaw = 0.0 if ex.side in ("e", "w") else 90.0
+
+                top_door = Entity(
                     classname="func_door",
                     properties={
                         "targetname": d_name,
-                        "movedir": ex.movedir,
+                        "movedir": "-90 0 0",
                         "speed": _fmt_num(spd),
                         "wait": "-1",
                         "lip": "8",
                         "dmg": "0",
                         "forceclosed": "0",
+                        "rendermode": "10",
+                        "disableshadows": "1",
                         "spawnflags": "32",
                     },
-                    brushes=[Brush.box(d_lo, d_hi, material=ex.door_material, label=d_name)],
+                    brushes=[Brush.box(top_lo, top_hi, material=MAT_NODRAW, label=f"{d_name}_top")],
                 )
-            )
+                top_door.add_connection("OnOpen", bot_name, "Open")
+                top_door.add_connection("OnClose", bot_name, "Close")
+                builder.vmf.add_entity(top_door)
+                builder.vmf.add_entity(
+                    Entity(
+                        classname="func_door",
+                        properties={
+                            "targetname": bot_name,
+                            "movedir": "90 0 0",
+                            "speed": _fmt_num(spd),
+                            "wait": "-1",
+                            "lip": "8",
+                            "dmg": "0",
+                            "forceclosed": "0",
+                            "rendermode": "10",
+                            "disableshadows": "1",
+                            "spawnflags": "32",
+                        },
+                        brushes=[Brush.box(bot_lo, bot_hi, material=MAT_NODRAW, label=bot_name)],
+                    )
+                )
+                for part, p_parent, p_z in (
+                    ("top", d_name, mid_z + (ez1 - mid_z) * 0.5),
+                    ("bottom", bot_name, ez0 + (mid_z - ez0) * 0.5),
+                ):
+                    builder.vmf.add_entity(
+                        Entity(
+                            classname="prop_dynamic",
+                            properties={
+                                "targetname": f"{d_name}_prop_{part}",
+                                "parentname": p_parent,
+                                "model": f"models/props_gameplay/door_grate002_{part}.mdl",
+                                "origin": _fmt_vec3((d_cx, d_cy, p_z)),
+                                "angles": f"0 {_fmt_num(prop_yaw)} 0",
+                                "solid": "0",
+                                "disableshadows": "1",
+                            },
+                        )
+                    )
+            else:
+                builder.vmf.add_entity(
+                    Entity(
+                        classname="func_door",
+                        properties={
+                            "targetname": d_name,
+                            "movedir": ex.movedir,
+                            "speed": _fmt_num(spd),
+                            "wait": "-1",
+                            "lip": "8",
+                            "dmg": "0",
+                            "forceclosed": "0",
+                            "spawnflags": "32",
+                        },
+                        brushes=[Brush.box(d_lo, d_hi, material=ex.door_material, label=d_name)],
+                    )
+                )
             if ex.kind == "setup_gate":
                 gate_names.append(d_name)
             else:
@@ -2156,12 +2358,12 @@ def add_multi_exit_spawn(
     # Interior lighting (1 or 2 ceiling lights depending on room size)
     if (x1 - x0) >= 448.0:
         for fx in (0.3, 0.7):
-            builder.add_light((x0 + (x1 - x0) * fx, cy, z1 - 24.0), color=light_color)
+            builder.add_light((x0 + (x1 - x0) * fx, cy, z1 - 24.0), color=lamp_color)
     elif (y1 - y0) >= 448.0:
         for fy in (0.3, 0.7):
-            builder.add_light((cx, y0 + (y1 - y0) * fy, z1 - 24.0), color=light_color)
+            builder.add_light((cx, y0 + (y1 - y0) * fy, z1 - 24.0), color=lamp_color)
     else:
-        builder.add_light((cx, cy, z1 - 24.0), color=light_color)
+        builder.add_light((cx, cy, z1 - 24.0), color=lamp_color)
 
     return SpawnRoom(
         name=name,

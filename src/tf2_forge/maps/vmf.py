@@ -332,6 +332,8 @@ class VMFMap:
         self.skyname = skyname
         self.world_brushes: list[Brush] = []
         self.entities: list[Entity] = []
+        self.stair_specs: list[dict[str, Any]] = []
+        self.custom_assets: list[Any] = []
         self.world_properties: dict[str, str] = {
             "mapversion": "1",
             "classname": "worldspawn",

@@ -740,7 +740,8 @@ def disp_height_at(disp: DisplacementSurface, x: float, y: float) -> float | Non
             qmax_y = max(p00[1], p10[1], p11[1], p01[1])
             if y < qmin_y - 0.1 or y > qmax_y + 0.1:
                 continue
-            for ta, tb, tc in ((p00, p10, p11), (p00, p11, p01)):
+            tris = ((p00, p10, p11), (p00, p11, p01)) if ((r + c) & 1) == 0 else ((p00, p10, p01), (p01, p10, p11))
+            for ta, tb, tc in tris:
                 z = _point_in_tri_xy_z(x, y, ta, tb, tc)
                 if z is not None and (best_z is None or z > best_z):
                     best_z = z

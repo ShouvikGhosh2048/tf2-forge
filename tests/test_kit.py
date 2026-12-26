@@ -282,7 +282,7 @@ class TestKitGameplaySpawnsAndPayload(unittest.TestCase):
             self.assertEqual(tr.properties["filtername"], room.filter_name)
             self.assertEqual(tr.properties["StartDisabled"], "1")
         doors = [e for e in vmf.entities if e.classname == "func_door"]
-        self.assertEqual(len(doors), 3)
+        self.assertEqual(len(doors), 3)  # 2 sliding spawn doors + 1 solid setup gate (128x144)
         for dr in doors:
             self.assertEqual(int(dr.properties["spawnflags"]) & 256, 0)
 

@@ -266,6 +266,48 @@ class BSP:
     def dispverts(self):
         return self.arr("DISP_VERTS", [("vec", "<f4", 3), ("dist", "<f4"), ("alpha", "<f4")])
 
+    def displacement_grids(
+        self,
+        *,
+        xy_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None,
+    ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        """Reconstruct displaced world-space vertex grids `(W, lo, hi)` for each displacement tile.
+
+        `W` has shape `(n, n, 3)` in float64 world coordinates; `lo` and `hi` are its 3D AABB.
+        Optional `xy_bounds=((min_x, min_y), (max_x, max_y))` pre-filters base faces in XY only
+        (never by flat base Z, since sculpted vertices can rise hundreds of HU above the base).
+        """
+        disps = self.dispinfo()
+        if not disps:
+            return []
+        DV = self.dispverts()
+        F = self.faces()
+        V = self.vertexes()
+        E = self.edges()
+        S = self.surfedges()
+        out: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        for d in disps:
+            f = F[d["mapface"]]
+            P = self.face_verts(f, V, E, S).astype(np.float64)
+            if len(P) < 4:
+                continue
+            if xy_bounds is not None:
+                (bx0, by0), (bx1, by1) = xy_bounds
+                if P[:, 0].max() < bx0 or P[:, 0].min() > bx1 or P[:, 1].max() < by0 or P[:, 1].min() > by1:
+                    continue
+            s_pt = np.array(d["start"], dtype=np.float64)
+            k = int(np.linalg.norm(P - s_pt, axis=1).argmin())
+            P = np.roll(P, -k, axis=0)
+            n = 2 ** d["power"] + 1
+            dv = DV[d["vert_start"] : d["vert_start"] + n * n]
+            t = np.linspace(0.0, 1.0, n)
+            vv, uu = np.meshgrid(t, t, indexing="ij")
+            uu, vv = uu.ravel()[:, None], vv.ravel()[:, None]
+            base = (P[0] * (1.0 - vv) + P[1] * vv) * (1.0 - uu) + (P[3] * (1.0 - vv) + P[2] * vv) * uu
+            W = (base + dv["vec"].astype(np.float64) * dv["dist"].astype(np.float64)[:, None]).reshape(n, n, 3)
+            out.append((W, W.reshape(-1, 3).min(0), W.reshape(-1, 3).max(0)))
+        return out
+
     def game_lumps(self):
         d = self.lump("GAME_LUMP")
         if not d:

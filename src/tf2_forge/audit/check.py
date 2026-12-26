@@ -89,9 +89,19 @@ def _inspect(
 ):
     vmf = None if external else load_map_script(source)
     generated = vmf.to_vmf_text().encode() if vmf else None
-    recipe = fingerprint(install, tools=("vbsp", "vvis", "vrad"))
+    has_custom = bool(vmf and vmf.custom_assets)
+    tools_fp = ("vbsp", "vvis", "vrad", "vtex", "studiomdl", "bspzip") if has_custom else ("vbsp", "vvis", "vrad")
+    recipe = fingerprint(install, tools=tools_fp)
     content = digest(source) if external else hashlib.sha256(generated).hexdigest()
-    key = hashlib.sha256(f"{source}|{profile}|{include_custom}|{include_hl2}|{content}|{recipe}".encode()).hexdigest()
+    if has_custom:
+        from tf2_forge.maps.content import fingerprint_custom_assets
+
+        custom_fp = fingerprint_custom_assets(vmf.custom_assets)
+    else:
+        custom_fp = "none"
+    key = hashlib.sha256(
+        f"{source}|{profile}|{include_custom}|{include_hl2}|{content}|{custom_fp}|{recipe}".encode()
+    ).hexdigest()
     prior = None if fresh or profile == "final" else _cached(index, key)
     # Brush labels inform findings but do not appear in VMF bytes.
     labels = ([b.label for b in vmf.world_brushes] + [b.label for e in vmf.entities for b in e.brushes]) if vmf else []
@@ -138,12 +148,24 @@ def _inspect(
     catalog = AssetCatalog.from_install(install, include_hl2=include_hl2, include_custom=include_custom)
     path = source if external else None
     logs = []
+    staged_game_dir: Path | None = None
     if vmf:
         from .geometry import audit_geometry
 
         report["vmf_sha256"] = content
-        diags = validate_vmf_structure(vmf) + validate_vmf_assets(vmf, catalog)
-        report["findings"].extend(x.to_dict() for x in diags)
+        if vmf.custom_assets:
+            from tf2_forge.maps.content import build_custom_content
+
+            c_begin = perf_counter()
+            cres = build_custom_content(vmf.custom_assets, run / "content", install, timeout=timeout or 120.0)
+            report["findings"].extend(d.to_dict() for d in cres.diagnostics)
+            report["timings"]["content"] = elapsed(c_begin)
+            if cres.ok:
+                staged_game_dir = cres.game_dir
+                catalog = catalog.overlay_directory(staged_game_dir)
+        if not failed():
+            diags = validate_vmf_structure(vmf) + validate_vmf_assets(vmf, catalog)
+            report["findings"].extend(x.to_dict() for x in diags)
         report["timings"]["source"] = elapsed(started)
         if not failed():
             begin = perf_counter()
@@ -164,6 +186,8 @@ def _inspect(
                     build_root=run / "compiled",
                     profile=profile,
                     timeout_seconds=timeout or (1800 if profile == "final" else None),
+                    custom_assets=vmf.custom_assets or None,
+                    staged_game_dir=staged_game_dir,
                 )
                 report["compile"] = result.to_dict()
                 report["findings"].extend(d.to_dict() for d in result.diagnostics)

@@ -26,11 +26,13 @@ $f = '.\.venv\Scripts\tf2-forge.exe'
 
 The JSON only lists paths. Open the images themselves. The shipped views teach layout and framing, which asset sheets and `from-map` palettes cannot. Compare actual terrain, roof and wall swatches before picking a palette. A name like rockwall006 tells you little about its colour or scale. Use `assets search --kind skybox` to list complete skies, then `assets from-map pl_upward --json`, `assets search` and `assets info` to confirm paths, dimensions and variants. A packed resource in another BSP may be absent from your mounts.
 
+Give stock about three minutes per object. Kitbash next. Make or import a mesh only when the shape carries the site or a fight and stock cannot say it. State its height in HU, give it simple collision and look at it beside a player before placing a second. See [custom content](../../../docs/map-kit.md#custom-content).
+
 ## Build the whole playable shape early
 
 Settle the route, spawn walks, main silhouettes, the view where the cart stops and what each main hold can see from your own sketch first. Then build with [the kit](../../../docs/map-kit.md), which covers construction, spawn rooms and stage handoffs. Take its call patterns, not its example dimensions or layout.
 
-Write `maps/<name>.py` with `def build() -> VMFMap:` and no import side effects. Large areas can live in sibling `<name>_parts/` modules imported with `from .<name>_parts import yard`. Use meaningful brush labels. Keep world brushes around the playable space. Cut openings and place frames from the same table. Use the stage helpers for distinct team rooms. Give a mover a visible destination and a route that changes with it. Always include `builder.add_tonemap_controller(...)` with Valve-calibrated HDR caps (`auto_exposure_min=0.6`–`0.7`, `auto_exposure_max=0.85`–`1.1`, `bloom_scale=0.25`–`0.4`) so outdoor lighting matches shipped maps like `pl_upward` and `pl_badwater` instead of blowing out at Source's `2.0` / `1.0` defaults.
+Write `maps/<name>.py` with `def build() -> VMFMap:` and no import side effects. Large areas can live in sibling `<name>_parts/` modules imported with `from .<name>_parts import yard`. Use meaningful brush labels. Keep world brushes around the playable space. Cut openings and place frames from the same table. Use the stage helpers for distinct team rooms. Give a mover a visible destination and a route that changes with it. Always include `builder.add_tonemap_controller()`. Its defaults match shipped maps.
 
 ```powershell
 $name = 'pl_yourmap'  # your script's name
@@ -48,7 +50,7 @@ Read the first error, its position and implicated subjects. Fix the source of re
 
 **A possible softlock is open until you have looked.** Render its `pos` with `--near`, find how a player gets in, then name what lets them out or kills them. Ground below the route and gaps beside stairs are where players really fall. Add a way out, a kill or a clip, or report it as an open defect. Never call it harmless because the check passed.
 
-A model can be visible and have no collision. Test the return route after adding a clip.
+A model can be visible and have no collision. **Clip the edge of the world, not the top of the fight.** Roofs inside the playable space stay open. Clip only a spot that leaves the map, sees over the skybox or traps a player, and shape the clip to that spot. Test the return route after adding one.
 
 ## Look before polishing
 
@@ -70,4 +72,4 @@ For a finished build run `& $f maps finish $map --brief --json` once the layout 
 
 Final lighting, runtime visibility, animated models, real spawn selection and balance still need eyes in TF2.
 
-When live testing is in scope, use the [local playtest procedure](references/live.md). It takes over a local TF2 session. For offline work stop before that step. Report the built artifact, what you inspected, open defects or missing evidence and the most useful playtest question. Never assign a quality score.
+Stop offline by default. Go live when the user asks. Offer it when a change touches spawns, doors, capture wiring, movers or bot routes, because only the game settles those. `maps smoke` asks whether the round runs. `play` hands the map to a person. Both take over the local TF2 session, so follow the [local playtest procedure](references/live.md). Report the built artifact, what you inspected, open defects or missing evidence and the most useful playtest question. Never assign a quality score.

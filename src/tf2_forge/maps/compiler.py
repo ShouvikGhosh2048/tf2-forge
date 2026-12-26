@@ -9,7 +9,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 from tf2_forge.assets import AssetCatalog
 from tf2_forge.config import TF2Install
@@ -230,6 +230,8 @@ def compile_map(
     install_to_tf: bool = False,
     timeout_seconds: float | None = None,
     catalog: AssetCatalog | None = None,
+    custom_assets: Sequence[Any] | None = None,
+    staged_game_dir: Path | None = None,
 ) -> CompileResult:
     """Compile a Python map script (`def build() -> VMFMap`) or raw `.vmf` into a `.bsp`.
 
@@ -265,19 +267,49 @@ def compile_map(
         vmf_path=vmf_path,
     )
 
-    # 1. Produce / copy VMF + run always-on structural validation
+    # 1. Produce / copy VMF + build custom assets (if any) + run structural/asset validation
+    active_custom_assets: list[Any] = list(custom_assets or ())
+    active_game_dir: Path | None = Path(staged_game_dir).resolve() if staged_game_dir is not None else None
+
     if suffix == ".py":
         vmf = load_map_script(src)
+        if not active_custom_assets and vmf.custom_assets:
+            active_custom_assets = list(vmf.custom_assets)
+    else:
+        vmf = None
+
+    stage_timeout = (
+        timeout_seconds
+        if timeout_seconds is not None
+        else (600.0 if profile == "final" else (300.0 if profile == "fast" else 120.0))
+    )
+
+    if active_custom_assets and active_game_dir is None:
+        from tf2_forge.maps.content import build_custom_content
+
+        content_res = build_custom_content(active_custom_assets, build_dir / "_content", install, timeout=stage_timeout)
+        result.diagnostics.extend(content_res.diagnostics)
+        if not content_res.ok:
+            result.ok = False
+            result.elapsed_seconds = time.perf_counter() - t_total
+            return result
+        active_game_dir = content_res.game_dir
+
+    if vmf is not None:
         struct_diags = validate_vmf_structure(vmf)
         result.diagnostics.extend(struct_diags)
         if check_assets:
             cat = catalog if catalog is not None else AssetCatalog.from_install(install)
+            if active_game_dir is not None:
+                cat = cat.overlay_directory(active_game_dir)
             result.diagnostics.extend(validate_vmf_assets(vmf, cat))
         vmf_path.write_text(vmf.to_vmf_text(), encoding="utf-8")
     else:
         shutil.copy2(src, vmf_path)
         if check_assets:
             cat = catalog if catalog is not None else AssetCatalog.from_install(install)
+            if active_game_dir is not None:
+                cat = cat.overlay_directory(active_game_dir)
             result.diagnostics.extend(validate_vmf_file_assets(vmf_path, cat))
 
     # Fail fast before spawning compilers if structural or asset errors exist
@@ -303,8 +335,7 @@ def compile_map(
         result.elapsed_seconds = time.perf_counter() - t_total
         return result
 
-    game_dir = str(install.tf_dir.resolve())
-    stage_timeout = timeout_seconds if timeout_seconds is not None else (600.0 if profile == "final" else 120.0)
+    game_dir = str((active_game_dir if active_game_dir is not None else install.tf_dir).resolve())
     bsp_target = build_dir / f"{map_name}.bsp"
     lin_path = build_dir / f"{map_name}.lin"
 
@@ -426,11 +457,11 @@ def compile_map(
             result.elapsed_seconds = time.perf_counter() - t_total
             return result
 
-        # VRAD: fast uses quick LDR (`-fast -bounce 0 -noextra`);
+        # VRAD: fast uses bounced LDR + static prop lighting (`-fast -bounce 2 -noextra -StaticPropLighting`);
         # final compiles both LDR & HDR with `-both -final`.
         vrad_cmd = [str(vrad), "-game", game_dir]
         if profile == "fast":
-            vrad_cmd.extend(["-fast", "-bounce", "0", "-noextra"])
+            vrad_cmd.extend(["-fast", "-bounce", "2", "-noextra", "-StaticPropLighting"])
         else:
             vrad_cmd.extend(["-both", "-final", "-StaticPropLighting", "-StaticPropPolys", "-TextureShadows"])
         vrad_cmd.append(str(bsp_target))
@@ -452,6 +483,35 @@ def compile_map(
                     message=f"VRAD failed (rc={vrad_stage.returncode}). See {vrad_stage.log_path}.",
                 )
             )
+            result.elapsed_seconds = time.perf_counter() - t_total
+            return result
+
+    # 5. Pack custom assets into the compiled BSP in every profile (after VRAD when lit)
+    if active_game_dir is not None:
+        from tf2_forge.maps.pack import pack_bsp
+
+        pack_log = build_dir / "pack.log"
+        pack_ok, pack_cmd, pack_elapsed, pack_diags, packed_count = pack_bsp(
+            bsp_target,
+            active_game_dir,
+            install,
+            log_path=pack_log,
+            timeout=stage_timeout,
+        )
+        result.diagnostics.extend(pack_diags)
+        if packed_count > 0 or not pack_ok:
+            result.stages.append(
+                StageResult(
+                    name="pack",
+                    command=pack_cmd,
+                    returncode=0 if pack_ok else 1,
+                    elapsed_seconds=pack_elapsed,
+                    log_path=pack_log,
+                    ok=pack_ok,
+                )
+            )
+        if not pack_ok:
+            result.ok = False
             result.elapsed_seconds = time.perf_counter() - t_total
             return result
 

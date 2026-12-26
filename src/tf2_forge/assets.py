@@ -206,6 +206,30 @@ class AssetCatalog:
 
         return cls(entries=entries, sources=sources)
 
+    def overlay_directory(self, root: Path, source_name: str = "custom_content") -> AssetCatalog:
+        """Return a new catalog with loose files from `root` overlaid on top of this catalog."""
+        entries = dict(self._entries)
+        sources = list(self.sources)
+        if root.is_dir():
+            found = False
+            for file_path in sorted(root.rglob("*")):
+                if not file_path.is_file():
+                    continue
+                rel = file_path.relative_to(root).as_posix()
+                ext = file_path.suffix.lstrip(".").lower()
+                entries[rel.lower()] = AssetEntry(
+                    path=rel,
+                    extension=ext,
+                    kind=classify_extension(ext),
+                    source=source_name,
+                    size=file_path.stat().st_size,
+                    disk_path=file_path,
+                )
+                found = True
+            if found and source_name not in sources:
+                sources.append(source_name)
+        return AssetCatalog(entries=entries, sources=sources)
+
     def __len__(self) -> int:
         return len(self._entries)
 

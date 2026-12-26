@@ -45,28 +45,48 @@ For carving floor pits, stairwells, or arbitrary slabs, use the low-level CSG he
 - `m.add_fog(origin=(0, 0, 256), color=(156, 176, 202), start=900, end=5200, density=0.52)` adds distance fog without an artificial far clipping plane.
 
 ### Ground & Contact Placement
-- **`floor_height_at(builder, x, y, *, below_z=1e9, include_detail=True) -> float | None`** — Exact vertical ray intersection against existing solid world and `func_detail` brushes (works on flat boxes, sloped ramps, and prisms; ignores `TOOLS/*`).
+- **`floor_height_at(builder, x, y, *, below_z=1e9, include_detail=True) -> float | None`** — Exact vertical ray intersection against existing solid world, `func_detail`, and sculpted displacement terrain (ignoring flat displacement base faces and `TOOLS/*`).
 - **`place_on_ground(builder, x, y, *, below_z=1e9, z_offset=0.0, fallback_z=None) -> Vec3`**
 - **`place_prop_on_ground(builder, model, x, y, ...)`** / **`place_pickup_on_ground(builder, kind, x, y, ...)`**
 
 ### Readable Track Planning (`TrackPlan`)
-Build cardinal track polylines with named checkpoint marks instead of fragile index math:
+Build cardinal or smoothly curved track polylines with named checkpoint marks instead of fragile index math. Use `.arc(radius, degrees, dz=0)` for wide hillside sweeps or rounded building bends (chords <= 64 HU, joint angles < 23° so sharp-corner fillets leave them alone):
 
 ```python
 track = (
     TrackPlan((-960, -640, 0), heading=0.0)
     .straight(704)
-    .turn_left(90)
-    .straight(640).mark("Crusher Bend")
-    .straight(448)
+    .arc(384, 90, dz=64)
+    .straight(448).mark("Crusher Bend")
     .turn_right(90)
-    .straight(448)
     .straight(448, dz=128)
     .straight(448).mark("Quarry Pit")
 )
 path_points, checkpoints = track.to_payload_args()
 payload = m.add_payload_system(path_points, checkpoints, cart_style="bomb", setup_length=60)
 ```
+
+### Sculpted Terrain & Forests (`tf2_forge.maps.terrain`)
+- **`Heightfield(x0, y0, x1, y1, *, height_fn, step=32.0, base_z=-512.0)`** — Evaluates `height_fn` on a regular lattice, exposes exact triangle-matched `height(x, y)` / `slope(x, y)` / `min_around(x, y, radius)`, emits sewn displacement tiles via `emit(builder, ...)`, and merges an explicit out-of-bounds mask into minimal playerclips via `emit_clips(builder, oob_mask)`.
+- **`scatter_forest(builder, bounds, mask, height_fn, *, models=..., spacing=180.0, seed=42)`** — Deterministically scatters foliage props with track/route clearance.
+
+### Custom content
+Declare custom materials, 6-face skyboxes, and `.obj` / `.glb` / `.gltf` / procedural `.mdl` props directly on `MapBuilder`. Declarations are pure data during `build()`; `maps build`, `maps check`, and `maps finish` compile them with `vtex.exe` and `studiomdl.exe` into an isolated build-local game directory (leaving `tf/` untouched), overlay them onto validation and audits, and pack them into the `.bsp` with `bspzip.exe`:
+
+```python
+mat = m.custom_material("snow_plank", image="art/plank.png", namespace="pl_mymap")
+m.custom_skybox("sky_mymap_01", {"rt": ..., "lf": ..., "bk": ..., "ft": ..., "up": ..., "dn": ...})
+mdl = m.custom_model(
+    "balloon",
+    "art/balloon.glb",          # .obj, .glb/.gltf, or MeshData
+    height=640,                 # required target height in HU
+    namespace="pl_mymap",
+    collision="hull",           # "none" | "box" | "hull" | Path to collision mesh
+)
+m.add_prop(mdl, (2400, 704, 320))
+```
+
+Meshes are automatically scaled to `height` HU, glTF Y-up/V-flip converted, and pre-rotated -90° yaw so `+X` faces `+X` in TF2. Draco, sparse accessors, and skinned glTF meshes are rejected with a clear error.
 
 ---
 
@@ -76,7 +96,8 @@ payload = m.add_payload_system(path_points, checkpoints, cart_style="bomb", setu
 Pass the **clear interior** in `mins` and `maxs`. The default 32 HU walls extend outward on both axes. The roof occupies `maxs[2]` to `maxs[2] + wall_thickness`. Start your gable above that. Floor slabs extend below `mins[2]`. Set `include_floor=False` on an existing surface. To change its material inside the room, cut the room footprint out of the floor with `carve_boxes` and insert a flush slab. Two coincident floor faces can flicker.
 
 Unlike `MapBuilder.add_spawn_room` (single exit, spawn points clamped to exit doorway width), `add_multi_exit_spawn` provides:
-- Multiple exits on any wall (`SpawnExit` with `kind="door"`, `"setup_gate"`, or `"open"`, plus optional `one_way=True` and glazed `windows`).
+- Team-aware default palettes and light tints (BLU cool metal/slate + cool light; RED warm wood + warm light) when materials or `light_color` are omitted.
+- Multiple exits on any wall (`SpawnExit` with `kind="door"`, `"setup_gate"`, or `"open"`, plus `gate_style="auto"|"grate"|"solid"`, optional `one_way=True`, and glazed `windows`). Setup gates in `gate_style="auto"` use Valve's split see-through grate (`door_grate002_top` sliding up + `door_grate002_bottom` sliding down, staying open after setup) when the opening fits the ~128×160 HU model (width 116–132, height 152–168), and fall back to a solid `func_door` for other opening sizes.
 - **Unclamped spaced spawn slots**: distributes `spawn_count` `info_player_teamspawn` entities across the full interior floor at `>= min_spawn_spacing` (default 64 HU), cleared from walls and resupply locker keepouts (raises `ValueError` if the room is too cramped).
 - Per-exit `func_respawnroomvisualizer`, team-filtered `func_door` + `trigger_multiple` (non-touch-open `spawnflags=32`), exterior `func_nobuild`, `func_regenerate` + `prop_dynamic` resupply locker(s), and an interior `info_teleport_destination` for safe eviction handoffs.
 - `include_floor=False` when placing a spawn directly atop an existing solid plateau.
