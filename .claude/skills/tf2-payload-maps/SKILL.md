@@ -136,10 +136,11 @@ Decide openings once, with exact edges, and make wall cut, frame, trim, clip, la
 
 Pick a small family from one shipped palette: one ground, one masonry, one cladding, one structural metal or timber, one accent. Give the accent a meaning and keep it off everything else. Let building types shift toward RED as the cart advances.
 
-1. **Sun and sky.** Low enough to throw building shadows across the track. Shade must still show a player's shape.
-2. **Dark frame, lit target.** Shade the near portal and light the ground or wall behind the next decision.
-3. **Fixtures.** Interior light comes from a visible lamp, window or furnace. Pool it at doors, stairs and holds, and light the wall behind a hold so defenders read as silhouettes.
-4. **Fog.** Thin the far layer until near, middle and far separate.
+1. **Sun and sky.** Low enough to throw building shadows across the track (pitch `-30` to `-45`). Keep `light_environment` grounded to shipped TF2 ranges (sun `500`–`800`, ambient `200`–`380`, warm sunlit value against cool shadow) so shade still shows a player's shape without washing out concrete or desert walls.
+2. **Tonemap and bloom (mandatory).** Always place an `env_tonemap_controller` (`builder.add_tonemap_controller(...)`). Without one, Source defaults to `auto_exposure_max=2.0` and `bloom_scale=1.0`, which blows out outdoor highlights and neon. Valve maps cap exposure tightly (`pl_upward`: `0.5`–`0.8`, bloom `0.5`; `pl_badwater` / `cp_dustbowl`: `0.7`–`1.1`, bloom `0.3`; `koth_harvest_final`: `0.6`–`1.0`, bloom `0.3`). Target `auto_exposure_min=0.6`–`0.7`, `auto_exposure_max=0.85`–`1.1`, and `bloom_scale=0.25`–`0.4`, prefer grounded mid-tone dirt/timber/brick/concrete albedos over bright pale walls in direct sun, and match overall brightness to your shipped review sheet.
+3. **Dark frame, lit target.** Shade the near portal and light the ground or wall behind the next decision.
+4. **Fixtures.** Interior light comes from a visible lamp, window or furnace. Pool it at doors, stairs and holds, and light the wall behind a hold so defenders read as silhouettes. Avoid stacking oversized unlit/neon surfaces outdoors.
+5. **Fog.** Thin the far layer until near, middle and far separate.
 
 Put one clear sign on the wall a player faces when they must choose.
 

@@ -8,11 +8,14 @@ between `3D Mesh` and `Bounding Box` display modes.
 
 from __future__ import annotations
 
+import logging
 import struct
 from dataclasses import dataclass, field
 from typing import Any
 
 from tf2_forge.assets import AssetCatalog
+
+_LOG = logging.getLogger(__name__)
 
 _VVD_HEADER_STRUCT = struct.Struct("<4siii8iiiii")  # 64 bytes
 _VVD_FIXUP_STRUCT = struct.Struct("<iii")  # 12 bytes
@@ -46,7 +49,9 @@ class MdlMeshData:
     has_mesh: bool
     uvs: list[float] = field(default_factory=list)
     submeshes: list[dict[str, Any]] = field(default_factory=list)
+    source_vert_indices: list[int] = field(default_factory=list)
     source: str | None = None
+    unposed_fallback: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -404,20 +409,172 @@ def _extract_vtx_triangles(
     return positions, normals, uvs, indices, submeshes
 
 
+class _CatalogStudioFS:
+    """Minimal adapter allowing `tf2_forge.studio.mdl.MDL` to read directly from `AssetCatalog`."""
+
+    def __init__(self, catalog: AssetCatalog) -> None:
+        self._catalog = catalog
+
+    def __contains__(self, path: str) -> bool:
+        return self._catalog.get(path) is not None
+
+    def read(self, path: str) -> bytes:
+        entry = self._catalog.get(path)
+        if entry is None:
+            raise FileNotFoundError(path)
+        return entry.read_bytes()
+
+
+def _extract_via_studio_mdl(
+    catalog: AssetCatalog,
+    norm: str,
+    source: str | None,
+    *,
+    skin: int = 0,
+    body: int = 0,
+    posed: bool = True,
+    max_triangles: int = 12000,
+) -> MdlMeshData | None:
+    """Use `studio.mdl.MDL` (exact idle bone pose, skin family, bodygroup) when `[studio]` is installed."""
+    try:
+        from tf2_forge.studio.mdl import MDL
+    except ImportError:
+        return None
+
+    try:
+        fs = _CatalogStudioFS(catalog)
+        mdl = MDL(fs, norm)
+        P, N, UV, groups = mdl.mesh(body=body, posed=posed)
+        mat_paths = mdl.material_paths(skin=skin)
+    except (OSError, ValueError, KeyError, IndexError, struct.error, FileNotFoundError) as exc:
+        _LOG.warning(
+            "studio.mdl extraction failed for %s (skin=%d body=%d): %s; falling back to unposed extractor",
+            norm,
+            skin,
+            body,
+            exc,
+        )
+        return None
+
+    if not groups or len(P) == 0:
+        return None
+
+    positions: list[float] = []
+    normals: list[float] = []
+    uvs: list[float] = []
+    indices: list[int] = []
+    submeshes: list[dict[str, Any]] = []
+    vert_remap: dict[int, int] = {}
+    source_vert_indices: list[int] = []
+    tri_budget = max(1, max_triangles)
+
+    for skinref, tri_arr in groups:
+        raw_mat = mat_paths[skinref] if 0 <= skinref < len(mat_paths) else None
+        if raw_mat:
+            mat_name = raw_mat.replace("\\", "/")
+            if mat_name.lower().startswith("materials/"):
+                mat_name = mat_name[len("materials/") :]
+            if mat_name.lower().endswith(".vmt"):
+                mat_name = mat_name[:-4]
+            mat_name = mat_name.upper()
+        else:
+            mat_name = ""
+
+        sub_start = len(indices)
+        tris = tri_arr.tolist()
+        for a_i, b_i, c_i in tris:
+            if len(indices) // 3 >= tri_budget:
+                break
+            if a_i == b_i or b_i == c_i or a_i == c_i:
+                continue
+            if a_i >= len(P) or b_i >= len(P) or c_i >= len(P):
+                continue
+            remapped = []
+            for vi in (int(a_i), int(b_i), int(c_i)):
+                dst = vert_remap.get(vi)
+                if dst is None:
+                    dst = len(positions) // 3
+                    vert_remap[vi] = dst
+                    source_vert_indices.append(vi)
+                    px, py, pz = P[vi]
+                    nx, ny, nz = N[vi]
+                    u, v = UV[vi]
+                    positions.extend((round(float(px), 2), round(float(py), 2), round(float(pz), 2)))
+                    normals.extend((round(float(nx), 3), round(float(ny), 3), round(float(nz), 3)))
+                    uvs.extend((round(float(u), 4), round(float(v), 4)))
+                remapped.append(dst)
+            indices.extend(remapped)
+        if len(indices) > sub_start:
+            submeshes.append({"material": mat_name, "start": sub_start, "count": len(indices) - sub_start})
+        if len(indices) // 3 >= tri_budget:
+            break
+
+    if len(indices) < 3:
+        return None
+    xs = positions[0::3]
+    ys = positions[1::3]
+    zs = positions[2::3]
+    mesh_mins = (min(xs), min(ys), min(zs))
+    mesh_maxs = (max(xs), max(ys), max(zs))
+    mesh_size = (
+        max(1.0, mesh_maxs[0] - mesh_mins[0]),
+        max(1.0, mesh_maxs[1] - mesh_mins[1]),
+        max(1.0, mesh_maxs[2] - mesh_mins[2]),
+    )
+    return MdlMeshData(
+        model_path=norm,
+        mins=mesh_mins,
+        maxs=mesh_maxs,
+        size=mesh_size,
+        positions=positions,
+        normals=normals,
+        uvs=uvs,
+        indices=indices,
+        submeshes=submeshes,
+        source_vert_indices=source_vert_indices,
+        vertex_count=len(positions) // 3,
+        triangle_count=len(indices) // 3,
+        lod_used=0,
+        has_mesh=True,
+        source=source,
+    )
+
+
 def extract_mdl_mesh(
     catalog: AssetCatalog,
     model_path: str,
     *,
     preferred_lod: int = 1,
     max_triangles: int = 8000,
+    skin: int = 0,
+    body: int = 0,
+    posed: bool = True,
 ) -> MdlMeshData | None:
-    """Extract a 3D WebGL mesh (or `.mdl` bbox fallback) for `model_path` from `AssetCatalog`."""
+    """Extract a 3D WebGL mesh (or `.mdl` bbox fallback) for `model_path` from `AssetCatalog`.
+
+    When `[studio]` (`numpy`) is installed, delegates to `tf2_forge.studio.mdl.MDL` so idle bone
+    posing (e.g. `resupply_locker.mdl`, `bomb_cart.mdl`, pickups), skins, and bodygroups match
+    `maps review` and live TF2 exactly; falls back to pure-Python extraction otherwise.
+    """
     norm = model_path.replace("\\", "/").strip().lstrip("/").lower()
     if not norm.endswith(".mdl"):
         norm += ".mdl"
     mdl_entry = catalog.get(norm)
     if mdl_entry is None:
         return None
+
+    studio_mesh = _extract_via_studio_mdl(
+        catalog,
+        norm,
+        mdl_entry.source,
+        skin=skin,
+        body=body,
+        posed=posed,
+        max_triangles=max(max_triangles, 12000),
+    )
+    if studio_mesh is not None:
+        studio_mesh.model_path = mdl_entry.path
+        return studio_mesh
 
     try:
         mdl_bytes = mdl_entry.read_bytes()
@@ -480,6 +637,7 @@ def extract_mdl_mesh(
                         lod_used=lod_try,
                         has_mesh=True,
                         source=mdl_entry.source,
+                        unposed_fallback=True,
                     )
         except (OSError, ValueError, struct.error):
             pass

@@ -13,7 +13,8 @@ import zlib
 from dataclasses import dataclass
 from typing import Any
 
-from tf2_forge.assets import AssetCatalog, parse_vmt_text
+from tf2_forge.assets import AssetCatalog
+from tf2_forge.render_material import MODE_OPAQUE, MaterialSpec, resolve_vmt_from_catalog
 
 # VTF image format IDs (Valve Source SDK `ImageFormat`)
 FMT_RGBA8888 = 0
@@ -37,7 +38,7 @@ _VTF_FLAG_ENVMAP = 0x00004000
 
 @dataclass(slots=True)
 class DecodedTexture:
-    """Decoded material texture ready for WebGL upload."""
+    """Decoded material texture and VMT rendering metadata ready for WebGL upload."""
 
     material: str
     basetexture: str
@@ -47,9 +48,27 @@ class DecodedTexture:
     mip_height: int
     data_uri: str
     alpha_cutout: bool = False
+    mode: int = MODE_OPAQUE
+    unlit: bool = False
+    selfillum: bool = False
+    nocull: bool = False
+    tint: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
+    water_color: tuple[float, float, float] = (0.10, 0.25, 0.25)
+    underwater_tint: tuple[float, float, float] | None = None
+    water_fog_start: float = -100.0
+    water_fog_end: float = 400.0
+    refract_amount: float = 0.0
+    nofog: bool = False
+    reflect: float = 0.0
+    alpha_ref: float = 0.5
+    uv_transform: tuple[float, float, float, float, float, float] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    data_uri2: str | None = None
+    blendmod_uri: str | None = None
+    selfillum_uri: str | None = None
+    normal_uri: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "material": self.material,
             "basetexture": self.basetexture,
             "orig_width": self.orig_width,
@@ -57,8 +76,32 @@ class DecodedTexture:
             "mip_width": self.mip_width,
             "mip_height": self.mip_height,
             "alpha_cutout": self.alpha_cutout,
+            "alpha_ref": round(self.alpha_ref, 4),
+            "uv_transform": list(self.uv_transform),
+            "mode": self.mode,
+            "unlit": self.unlit,
+            "selfillum": self.selfillum,
+            "nocull": self.nocull,
+            "nofog": self.nofog,
+            "tint": [round(c, 4) for c in self.tint],
+            "water_color": [round(c, 4) for c in self.water_color],
+            "water_fog_start": round(self.water_fog_start, 1),
+            "water_fog_end": round(self.water_fog_end, 1),
+            "refract_amount": round(self.refract_amount, 4),
+            "reflect": round(self.reflect, 4),
             "data_uri": self.data_uri,
         }
+        if self.data_uri2:
+            out["data_uri2"] = self.data_uri2
+        if self.blendmod_uri:
+            out["blendmod_uri"] = self.blendmod_uri
+        if self.selfillum_uri:
+            out["selfillum_uri"] = self.selfillum_uri
+        if self.normal_uri:
+            out["normal_uri"] = self.normal_uri
+        if self.underwater_tint is not None:
+            out["underwater_tint"] = [round(c, 4) for c in self.underwater_tint]
+        return out
 
 
 def _slice_byte_size(fmt: int, w: int, h: int) -> int | None:
@@ -156,7 +199,7 @@ def _decode_dxt_blocks(data: bytes, offset: int, w: int, h: int, fmt: int) -> by
                     (r0, g0, b0, 255),
                     (r1, g1, b1, 255),
                     ((r0 + r1) // 2, (g0 + g1) // 2, (b0 + b1) // 2, 255),
-                    (0, 0, 0, 0 if fmt == FMT_DXT1_ONEBITALPHA else 255),
+                    (0, 0, 0, 0),
                 )
 
             for ty in range(4):
@@ -278,8 +321,25 @@ def encode_rgba_png(width: int, height: int, rgba: bytes | bytearray) -> bytes:
         raw[dst + 1 : dst + 1 + stride] = rgba[y * stride : (y + 1) * stride]
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=6)
+    idat = zlib.compress(bytes(raw), level=3)
     return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
+_STUDIO_DXT_FN: Any = False
+
+
+def _fast_dxt_decode(vtf_bytes: bytes, off: int, mw: int, mh: int, fmt: int) -> bytes | bytearray:
+    global _STUDIO_DXT_FN
+    if _STUDIO_DXT_FN is False:
+        try:
+            from tf2_forge.studio.vtf import _dxt as _sdxt
+
+            _STUDIO_DXT_FN = _sdxt
+        except ImportError:
+            _STUDIO_DXT_FN = None
+    if _STUDIO_DXT_FN is not None:
+        return _STUDIO_DXT_FN(memoryview(vtf_bytes)[off:], mw, mh, fmt).tobytes()
+    return _decode_dxt_blocks(vtf_bytes, off, mw, mh, fmt)
 
 
 def decode_vtf_to_png(vtf_bytes: bytes, *, max_dim: int = 128) -> tuple[int, int, int, int, bytes] | None:
@@ -344,7 +404,7 @@ def decode_vtf_to_png(vtf_bytes: bytes, *, max_dim: int = 128) -> tuple[int, int
 
     mw, mh, off = chosen
     if fmt in (FMT_DXT1, FMT_DXT1_ONEBITALPHA, FMT_DXT3, FMT_DXT5):
-        rgba = _decode_dxt_blocks(vtf_bytes, off, mw, mh, fmt)
+        rgba = _fast_dxt_decode(vtf_bytes, off, mw, mh, fmt)
     else:
         rgba = _decode_uncompressed(vtf_bytes, off, mw, mh, fmt)
         if rgba is None:
@@ -354,29 +414,37 @@ def decode_vtf_to_png(vtf_bytes: bytes, *, max_dim: int = 128) -> tuple[int, int
     return width, height, mw, mh, png
 
 
-def _resolve_vmt_info(catalog: AssetCatalog, material_name: str, *, _depth: int = 0) -> tuple[str, bool] | None:
-    """Resolve a Hammer material path (following `patch`/`include`) to `(basetexture, alpha_cutout)`."""
-    if _depth > 3:
-        return None
+def _read_catalog_vmt(catalog: AssetCatalog, material_name: str) -> str | None:
     entry = catalog.get(material_name)
     if entry is None:
         return None
     try:
-        text = entry.read_bytes().decode("utf-8", errors="replace")
+        return entry.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         return None
-    parsed = parse_vmt_text(text)
-    params = parsed.get("params") or {}
-    alpha_flag = str(params.get("$alphatest", "")).strip() == "1" or str(params.get("$translucent", "")).strip() == "1"
-    bt = params.get("$basetexture") or params.get("$basetexture2")
-    if bt:
-        return bt.replace("\\", "/").strip().lstrip("/"), alpha_flag
-    inc = params.get("include")
-    if inc:
-        sub = _resolve_vmt_info(catalog, inc, _depth=_depth + 1)
-        if sub is not None:
-            return sub[0], (alpha_flag or sub[1])
-    return None
+
+
+def _resolve_vmt_spec(catalog: AssetCatalog, material_name: str) -> MaterialSpec | None:
+    return resolve_vmt_from_catalog(lambda m: _read_catalog_vmt(catalog, m), material_name)
+
+
+def _resolve_vmt_info(catalog: AssetCatalog, material_name: str, *, _depth: int = 0) -> tuple[str, bool] | None:
+    """Backwards-compatible helper returning `(basetexture, alpha_cutout)`."""
+    spec = _resolve_vmt_spec(catalog, material_name)
+    if spec is None or not spec.basetexture:
+        return None
+    return spec.basetexture, (spec.alpha_cutout or spec.translucent)
+
+
+_WHITE_1X1_DATA_URI: str | None = None
+
+
+def _white_1x1_uri() -> str:
+    global _WHITE_1X1_DATA_URI
+    if _WHITE_1X1_DATA_URI is None:
+        png = encode_rgba_png(1, 1, bytes([255, 255, 255, 255]))
+        _WHITE_1X1_DATA_URI = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    return _WHITE_1X1_DATA_URI
 
 
 def decode_material_texture(
@@ -385,11 +453,44 @@ def decode_material_texture(
     *,
     max_dim: int = 128,
 ) -> DecodedTexture | None:
-    """Resolve a TF2 material name to a compact PNG data URI for WebGL."""
-    info = _resolve_vmt_info(catalog, material_name)
-    if not info:
+    """Resolve a TF2 material name to a compact PNG data URI + canonical VMT metadata for WebGL."""
+    spec = _resolve_vmt_spec(catalog, material_name)
+    if spec is None or spec.skip:
         return None
-    bt, alpha_cutout = info
+    bt = spec.basetexture or spec.basetexture2
+    if not bt:
+        return None
+    underwater_tint: tuple[float, float, float] | None = None
+    if spec.underwater_overlay:
+        ov_spec = _resolve_vmt_spec(catalog, spec.underwater_overlay)
+        if ov_spec is not None:
+            underwater_tint = (ov_spec.tint[0], ov_spec.tint[1], ov_spec.tint[2])
+    if bt == "__white__":
+        return DecodedTexture(
+            material=material_name.upper(),
+            basetexture=bt,
+            orig_width=64,
+            orig_height=64,
+            mip_width=1,
+            mip_height=1,
+            data_uri=_white_1x1_uri(),
+            alpha_cutout=spec.alpha_cutout,
+            mode=spec.mode,
+            unlit=spec.unlit,
+            selfillum=spec.selfillum,
+            nocull=spec.nocull,
+            tint=spec.tint,
+            water_color=spec.water_color,
+            underwater_tint=underwater_tint,
+            water_fog_start=spec.water_fog_start,
+            water_fog_end=spec.water_fog_end,
+            refract_amount=spec.refract_amount,
+            nofog=spec.nofog,
+            reflect=spec.reflect,
+            alpha_ref=spec.alpha_ref,
+            uv_transform=spec.uv_transform,
+        )
+
     vtf_path = bt if bt.lower().endswith(".vtf") else f"{bt}.vtf"
     if not vtf_path.lower().startswith("materials/"):
         vtf_path = f"materials/{vtf_path}"
@@ -405,6 +506,28 @@ def decode_material_texture(
         return None
     orig_w, orig_h, mw, mh, png = decoded
     data_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+    def _decode_aux(tex_ref: str | None) -> str | None:
+        if not tex_ref:
+            return None
+        vp = tex_ref if tex_ref.lower().endswith(".vtf") else f"{tex_ref}.vtf"
+        if not vp.lower().startswith("materials/"):
+            vp = f"materials/{vp}"
+        ent = catalog.get(vp)
+        if ent is None:
+            return None
+        try:
+            dec = decode_vtf_to_png(ent.read_bytes(), max_dim=max_dim)
+        except OSError:
+            return None
+        if dec is None:
+            return None
+        return "data:image/png;base64," + base64.b64encode(dec[4]).decode("ascii")
+
+    data_uri2 = _decode_aux(spec.basetexture2) if spec.basetexture2 and spec.basetexture2 != bt else None
+    blendmod_uri = _decode_aux(spec.blendmodulatetexture) if spec.blendmodulatetexture else None
+    selfillum_uri = _decode_aux(spec.selfillummask) if spec.selfillummask else None
+    normal_uri = _decode_aux(spec.normalmap) if spec.normalmap and spec.normalmap != bt else None
     return DecodedTexture(
         material=material_name.upper(),
         basetexture=bt,
@@ -412,6 +535,46 @@ def decode_material_texture(
         orig_height=orig_h,
         mip_width=mw,
         mip_height=mh,
-        alpha_cutout=alpha_cutout,
+        alpha_cutout=spec.alpha_cutout,
+        mode=spec.mode,
+        unlit=spec.unlit,
+        selfillum=spec.selfillum,
+        nocull=spec.nocull,
+        nofog=spec.nofog,
+        tint=spec.tint,
+        water_color=spec.water_color,
+        underwater_tint=underwater_tint,
+        water_fog_start=spec.water_fog_start,
+        water_fog_end=spec.water_fog_end,
+        refract_amount=spec.refract_amount,
+        reflect=spec.reflect,
+        alpha_ref=spec.alpha_ref,
+        uv_transform=spec.uv_transform,
         data_uri=data_uri,
+        data_uri2=data_uri2,
+        blendmod_uri=blendmod_uri,
+        selfillum_uri=selfillum_uri,
+        normal_uri=normal_uri,
     )
+
+
+def decode_skybox_faces(
+    catalog: AssetCatalog,
+    skyname: str,
+    *,
+    max_dim: int = 256,
+) -> dict[str, str] | None:
+    """Decode the 6 TF2 2D skybox faces (`rt`, `lf`, `bk`, `ft`, `up`, `dn`) as PNG data URIs."""
+    sky = (skyname or "").strip()
+    if not sky or sky.lower() == "none":
+        return None
+    faces: dict[str, str] = {}
+    for suffix in ("rt", "lf", "bk", "ft", "up", "dn"):
+        mat = f"skybox/{sky}{suffix}"
+        tex = decode_material_texture(catalog, mat, max_dim=max_dim)
+        if tex is None and sky.lower().endswith("_hdr"):
+            tex = decode_material_texture(catalog, f"skybox/{sky[:-4]}{suffix}", max_dim=max_dim)
+        if tex is None:
+            return None
+        faces[suffix] = tex.data_uri
+    return faces

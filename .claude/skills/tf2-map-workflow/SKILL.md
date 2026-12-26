@@ -30,7 +30,7 @@ The JSON only lists paths. Open the images themselves. The shipped views teach l
 
 Settle the route, spawn walks, main silhouettes, the view where the cart stops and what each main hold can see from your own sketch first. Then build with [the kit](../../../docs/map-kit.md), which covers construction, spawn rooms and stage handoffs. Take its call patterns, not its example dimensions or layout.
 
-Write `maps/<name>.py` with `def build() -> VMFMap:` and no import side effects. Large areas can live in sibling `<name>_parts/` modules imported with `from .<name>_parts import yard`. Use meaningful brush labels. Keep world brushes around the playable space. Cut openings and place frames from the same table. Use the stage helpers for distinct team rooms. Give a mover a visible destination and a route that changes with it.
+Write `maps/<name>.py` with `def build() -> VMFMap:` and no import side effects. Large areas can live in sibling `<name>_parts/` modules imported with `from .<name>_parts import yard`. Use meaningful brush labels. Keep world brushes around the playable space. Cut openings and place frames from the same table. Use the stage helpers for distinct team rooms. Give a mover a visible destination and a route that changes with it. Always include `builder.add_tonemap_controller(...)` with Valve-calibrated HDR caps (`auto_exposure_min=0.6`–`0.7`, `auto_exposure_max=0.85`–`1.1`, `bloom_scale=0.25`–`0.4`) so outdoor lighting matches shipped maps like `pl_upward` and `pl_badwater` instead of blowing out at Source's `2.0` / `1.0` defaults.
 
 ```powershell
 $name = 'pl_yourmap'  # your script's name

@@ -202,76 +202,23 @@ class VTF:
         return out
 
 
-_TOK = re.compile(r'//[^\n]*|"([^"\n]*)"|([{}])|([^\s{}"]+)')
-
-
-def parse_kv(text):
-    toks = []
-    for m in _TOK.finditer(text):
-        if m.group(0).startswith("//"):
-            continue
-        if m.group(2):
-            toks.append(("b", m.group(2)))
-        else:
-            toks.append(("s", m.group(1) if m.group(1) is not None else m.group(3)))
-    pos = 0
-
-    def block():
-        nonlocal pos
-        out = {}
-        while pos < len(toks):
-            t = toks[pos]
-            if t == ("b", "}"):
-                pos += 1
-                return out
-            key = t[1].lower()
-            pos += 1
-            if pos >= len(toks):
-                break
-            if toks[pos] == ("b", "{"):
-                pos += 1
-                out[key] = block()
-            elif toks[pos][0] == "s":
-                out.setdefault(key, toks[pos][1])
-                pos += 1
-        return out
-
-    root = block()
-    return root
+from tf2_forge.render_material import parse_vmt_kv as parse_kv, resolve_vmt_raw
 
 
 def load_vmt(fs, path, _depth=0):
-    """-> (shader, params) with 'patch' includes resolved, or None if the material is missing."""
-    path = path.lower().replace("\\", "/").strip().lstrip("/")
-    if not path.startswith("materials/"):
-        path = "materials/" + path
-    if not path.endswith(".vmt"):
-        path += ".vmt"
-    if path not in fs:
-        return None
-    root = parse_kv(fs.read(path).decode("latin-1"))
-    if not root:
-        return None
-    shader = next(iter(root))
-    prm = root[shader]
-    if not isinstance(prm, dict):
-        return None
-    if shader == "patch" and _depth < 4:
-        base = load_vmt(fs, prm.get("include", ""), _depth + 1)
-        if base is None:
+    """-> (shader, params) with 'patch' includes and DX9/HDR blocks resolved, or None if missing."""
+
+    def _read(name):
+        p = name.lower().replace("\\", "/").strip().lstrip("/")
+        if not p.startswith("materials/"):
+            p = "materials/" + p
+        if not p.endswith(".vmt"):
+            p += ".vmt"
+        if p not in fs:
             return None
-        shader, p2 = base
-        p2 = dict(p2)
-        for sec in ("insert", "replace"):
-            if isinstance(prm.get(sec), dict):
-                p2.update(prm[sec])
-        return shader, p2
-    # merge the dx fallback blocks the way a dx9 client would
-    for k in list(prm):
-        if isinstance(prm[k], dict) and k in (">=dx90", ">=dx90_20b", ">dx80", f"{shader}_hdr_dx9"):
-            for a, b in prm[k].items():
-                prm[a] = b
-    return shader, prm
+        return fs.read(p).decode("latin-1")
+
+    return resolve_vmt_raw(_read, path, _depth=_depth)
 
 
 def tex_path(name):

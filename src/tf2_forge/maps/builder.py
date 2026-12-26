@@ -2355,9 +2355,9 @@ class MapBuilder:
         origin: Vec3 = (0.0, 0.0, 288.0),
         *,
         name: str = "tonemap_global",
-        auto_exposure_min: float = 0.75,
-        auto_exposure_max: float = 1.35,
-        bloom_scale: float = 0.35,
+        auto_exposure_min: float = 0.65,
+        auto_exposure_max: float = 1.05,
+        bloom_scale: float = 0.30,
     ) -> Entity:
         """Add an `env_tonemap_controller` + `logic_auto` configuring Valve HDR exposure & bloom."""
         ctrl = self.vmf.add_entity(

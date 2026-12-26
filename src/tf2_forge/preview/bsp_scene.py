@@ -8,6 +8,7 @@ any stock Valve map (e.g. `pl_upward`, `pl_badwater`, `ctf_2fort`) can be previe
 
 from __future__ import annotations
 
+import base64
 import io
 import math
 import os
@@ -31,32 +32,41 @@ from tf2_forge.bsp import (
     normalize_bsp_material,
 )
 from tf2_forge.maps.vmf import Vec3, _cross, _length, _sub
+from tf2_forge.preview.vtf_decode import encode_rgba_png
+from tf2_forge.render_material import VISIBLE_BRUSH_ENTITIES
 
 LUMP_PLANES = 1
 LUMP_TEXDATA = 2
 LUMP_VERTEXES = 3
+LUMP_VISIBILITY = 4
+LUMP_NODES = 5
 LUMP_TEXINFO = 6
 LUMP_FACES = 7
+LUMP_LIGHTING = 8
+LUMP_LEAFS = 10
 LUMP_EDGES = 12
 LUMP_SURFEDGES = 13
 LUMP_MODELS = 14
+LUMP_LEAFFACES = 16
+LUMP_LEAFBRUSHES = 17
+LUMP_BRUSHES = 18
+LUMP_BRUSHSIDES = 19
 LUMP_DISPINFO = 26
 LUMP_DISP_VERTS = 33
+LUMP_LEAFWATERDATA = 36
 LUMP_PAKFILE = 40
+LUMP_CUBEMAPS = 42
 LUMP_TEXDATA_STRING_TABLE = 44
+LUMP_OVERLAYS = 45
+LUMP_LEAF_AMBIENT_INDEX_HDR = 51
+LUMP_LEAF_AMBIENT_INDEX = 52
+LUMP_LIGHTING_HDR = 53
+LUMP_LEAF_AMBIENT_LIGHTING_HDR = 55
+LUMP_LEAF_AMBIENT_LIGHTING = 56
+LUMP_FACES_HDR = 58
 
 # Solid brush entity classes rendered alongside worldspawn (`models[1..N]`)
-_VISIBLE_BRUSH_ENTITY_CLASSES = frozenset(
-    {
-        "func_brush",
-        "func_door",
-        "func_illusionary",
-        "func_lod",
-        "func_wall",
-        "func_wall_toggle",
-        "func_breakable",
-    }
-)
+_VISIBLE_BRUSH_ENTITY_CLASSES = VISIBLE_BRUSH_ENTITIES - {"func_detail"}
 
 # Valve BSP surface flags to exclude from playable solid rendering
 SURF_SKY2D = 0x0002
@@ -401,8 +411,6 @@ def _parse_bsp_entities(entity_text: str) -> tuple[str, list[dict[str, Any]]]:
         if low == "worldspawn":
             skyname = props.get("skyname", skyname)
             continue
-        if low == "sky_camera":
-            continue
         entities.append({"classname": cls, "properties": props, "raw_connections": conns})
 
     return skyname, entities
@@ -448,12 +456,26 @@ def _parse_sprp_placements(sprp_data: bytes) -> list[dict[str, Any]]:
         ox, oy, oz = struct.unpack_from("<3f", sprp_data, pos)
         ap, ay, ar = struct.unpack_from("<3f", sprp_data, pos + 12)
         (prop_type,) = struct.unpack_from("<H", sprp_data, pos + 24)
+        flags = 0
+        if stride >= 32:
+            flags = struct.unpack_from("<B", sprp_data, pos + 31)[0]
+        if stride == 72:
+            flags = struct.unpack_from("<I", sprp_data, pos + 64)[0]
+        skin = struct.unpack_from("<i", sprp_data, pos + 32)[0] if stride >= 36 else 0
+        light_org: Vec3 | None = None
+        if (flags & 0x2) and stride >= 56:
+            lx, ly, lz = struct.unpack_from("<3f", sprp_data, pos + 44)
+            light_org = (lx, ly, lz)
         if 0 <= prop_type < len(model_dict) and model_dict[prop_type]:
             placements.append(
                 {
+                    "prop_index": i,
                     "model": model_dict[prop_type],
                     "origin": (ox, oy, oz),
                     "angles": (ap, ay, ar),
+                    "skin": max(0, int(skin)),
+                    "flags": int(flags),
+                    "lighting_origin": light_org,
                 }
             )
     return placements
@@ -491,15 +513,37 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         planes_raw = _read_lump(LUMP_PLANES)
         texdata_raw = _read_lump(LUMP_TEXDATA)
         verts_raw = _read_lump(LUMP_VERTEXES)
+        vis_raw = _read_lump(LUMP_VISIBILITY)
+        nodes_raw = _read_lump(LUMP_NODES)
         texinfo_raw = _read_lump(LUMP_TEXINFO)
-        faces_raw = _read_lump(LUMP_FACES)
+        faces_ldr_raw = _read_lump(LUMP_FACES)
+        faces_hdr_raw = _read_lump(LUMP_FACES_HDR)
+        light_ldr_raw = _read_lump(LUMP_LIGHTING)
+        light_hdr_raw = _read_lump(LUMP_LIGHTING_HDR)
+        use_hdr_lm = len(faces_hdr_raw) >= 56 and len(light_hdr_raw) >= 4
+        faces_raw = faces_hdr_raw if use_hdr_lm else faces_ldr_raw
+        light_raw = light_hdr_raw if use_hdr_lm else light_ldr_raw
+        leafs_raw = _read_lump(LUMP_LEAFS)
+        leafs_ver = lumps[LUMP_LEAFS][2]
         edges_raw = _read_lump(LUMP_EDGES)
         surfedges_raw = _read_lump(LUMP_SURFEDGES)
         models_raw = _read_lump(LUMP_MODELS)
+        leaffaces_raw = _read_lump(LUMP_LEAFFACES)
+        leafbrushes_raw = _read_lump(LUMP_LEAFBRUSHES)
+        brushes_raw = _read_lump(LUMP_BRUSHES)
+        brushsides_raw = _read_lump(LUMP_BRUSHSIDES)
         dispinfo_raw = _read_lump(LUMP_DISPINFO)
         dispverts_raw = _read_lump(LUMP_DISP_VERTS)
+        leafwaterdata_raw = _read_lump(LUMP_LEAFWATERDATA)
+        cubemaps_raw = _read_lump(LUMP_CUBEMAPS)
         str_data = _read_lump(LUMP_TEXDATA_STRING_DATA)
         str_table_raw = _read_lump(LUMP_TEXDATA_STRING_TABLE)
+        overlays_raw = _read_lump(LUMP_OVERLAYS)
+        amb_idx_hdr = _read_lump(LUMP_LEAF_AMBIENT_INDEX_HDR)
+        amb_lit_hdr = _read_lump(LUMP_LEAF_AMBIENT_LIGHTING_HDR)
+        use_hdr_amb = use_hdr_lm and len(amb_idx_hdr) >= 4 and len(amb_lit_hdr) >= 28
+        amb_idx_raw = amb_idx_hdr if use_hdr_amb else _read_lump(LUMP_LEAF_AMBIENT_INDEX)
+        amb_lit_raw = amb_lit_hdr if use_hdr_amb else _read_lump(LUMP_LEAF_AMBIENT_LIGHTING)
 
         sprp_placements: list[dict[str, Any]] = []
         gl_off, gl_len, _, _ = lumps[LUMP_GAME_LUMP]
@@ -520,7 +564,43 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
                         sprp_placements = _parse_sprp_placements(decompress_lump_if_lzma(f.read(glen)))
                         break
 
-    skyname, raw_entities = _parse_bsp_entities(ent_text)
+    skyname, all_parsed_entities = _parse_bsp_entities(ent_text)
+    sky3d_info: dict[str, Any] | None = None
+    raw_entities: list[dict[str, Any]] = []
+    for e in all_parsed_entities:
+        if e["classname"].lower() == "sky_camera":
+            ep = e["properties"]
+            org = _parse_vec3(ep.get("origin"))
+            if org is not None:
+                try:
+                    sc_val = float(ep.get("scale", "16"))
+                except ValueError:
+                    sc_val = 16.0
+                sky_fog: dict[str, Any] = {"enabled": False, "color": [0.62, 0.70, 0.78], "start": 0.0, "end": 10000.0, "density": 0.0}
+                if str(ep.get("fogenable", "0")).strip() == "1":
+                    fc = _parse_vec3(ep.get("fogcolor"))
+                    fcol = [round(max(0.0, min(1.0, c / 255.0)), 4) for c in fc] if fc else [0.62, 0.70, 0.78]
+                    try:
+                        fs = float(ep.get("fogstart", "0"))
+                    except ValueError:
+                        fs = 0.0
+                    try:
+                        fe = float(ep.get("fogend", "10000"))
+                    except ValueError:
+                        fe = 10000.0
+                    try:
+                        fd = max(0.0, min(1.0, float(ep.get("fogmaxdensity", "1.0"))))
+                    except ValueError:
+                        fd = 1.0
+                    if fe > fs and fd > 0.0:
+                        sky_fog = {"enabled": True, "color": fcol, "start": round(fs, 1), "end": round(fe, 1), "density": round(fd, 3)}
+                sky3d_info = {
+                    "origin": [round(org[0], 2), round(org[1], 2), round(org[2], 2)],
+                    "scale": sc_val,
+                    "fog": sky_fog,
+                }
+            continue
+        raw_entities.append(e)
 
     # Compute playable envelope from spawns & objectives, rejecting outlier post-match podium rooms / 3D skyboxes
     raw_anchors: list[Vec3] = []
@@ -551,20 +631,7 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         max(p[2] for p in anchor_pts) + 1600.0 if anchor_pts else 16000.0,
     )
 
-    def _is_in_3d_skybox(pt: Vec3) -> bool:
-        if not anchor_pts:
-            return False
-        # Anything inside expanded playable bounds around spawns/CPs/track is kept
-        if (
-            play_min[0] - 800.0 <= pt[0] <= play_max[0] + 800.0
-            and play_min[1] - 800.0 <= pt[1] <= play_max[1] + 800.0
-            and play_min[2] - 400.0 <= pt[2] <= play_max[2] + 600.0
-        ):
-            return False
-        # Anything far outside the playable envelope belongs to the 1/16th-scale 3D skybox
-        return True
-
-    # Unpack lookup tables
+    # Unpack lookup tables & BSP tree (needed for exact 3D-skybox area test + ambient cubes)
     num_verts = len(verts_raw) // 12
     verts: list[Vec3] = [struct.unpack_from("<3f", verts_raw, i * 12) for i in range(num_verts)]
     num_edges = len(edges_raw) // 4
@@ -573,6 +640,156 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
     surfedges = struct.unpack_from(f"<{num_surfedges}i", surfedges_raw, 0) if num_surfedges else ()
     num_planes = len(planes_raw) // 20
     planes = [_PLANE_STRUCT.unpack_from(planes_raw, i * 20) for i in range(num_planes)]
+
+    num_nodes = len(nodes_raw) // 32
+    bsp_nodes = [struct.unpack_from("<iii", nodes_raw, i * 32) for i in range(num_nodes)] if num_nodes else []
+    leaf_stride = 56 if leafs_ver == 0 else 32
+    num_leafs = len(leafs_raw) // leaf_stride if leaf_stride else 0
+    bsp_leafs = [
+        struct.unpack_from("<ihH3h3hHHHHh", leafs_raw, i * leaf_stride) for i in range(num_leafs)
+    ] if num_leafs else []
+    num_leaffaces = len(leaffaces_raw) // 2
+    leaffaces = struct.unpack_from(f"<{num_leaffaces}H", leaffaces_raw, 0) if num_leaffaces else ()
+    num_leafbrushes = len(leafbrushes_raw) // 2
+    leafbrushes = struct.unpack_from(f"<{num_leafbrushes}H", leafbrushes_raw, 0) if num_leafbrushes else ()
+    num_brushes = len(brushes_raw) // 12
+    bsp_brushes = [struct.unpack_from("<iii", brushes_raw, i * 12) for i in range(num_brushes)] if num_brushes else []
+    num_brushsides = len(brushsides_raw) // 8
+    bsp_brushsides = [struct.unpack_from("<Hhhh", brushsides_raw, i * 8) for i in range(num_brushsides)] if num_brushsides else []
+    num_lwd = len(leafwaterdata_raw) // 12
+    leafwaterdata = [struct.unpack_from("<ffhh", leafwaterdata_raw, i * 12) for i in range(num_lwd)] if num_lwd else []
+    has_cubemaps = len(cubemaps_raw) > 0
+
+    def _leaf_at(pt: Vec3) -> int:
+        if not bsp_nodes:
+            return 0
+        idx = 0
+        px, py, pz = pt
+        while idx >= 0:
+            if idx >= num_nodes:
+                return 0
+            pnum, c0, c1 = bsp_nodes[idx]
+            nx, ny, nz, pd, _ = planes[pnum]
+            idx = c0 if (nx * px + ny * py + nz * pz - pd) >= 0.0 else c1
+        return -1 - idx
+
+    def _area_of(pt: Vec3) -> int:
+        li = _leaf_at(pt)
+        if 0 <= li < num_leafs:
+            return int(bsp_leafs[li][2]) & 0x1FF
+        return 0
+
+    sky_area: int | None = None
+    if sky3d_info is not None and bsp_nodes and bsp_leafs:
+        so = sky3d_info["origin"]
+        sa = _area_of((float(so[0]), float(so[1]), float(so[2])))
+        play_areas = {_area_of(p) for p in anchor_pts} if anchor_pts else set()
+        if sa > 0 and sa not in play_areas:
+            sky_area = sa
+
+    # Flood-fill BSP LUMP_VISIBILITY clusters into connected components + LEAFFACES ordering
+    cluster_comp: dict[int, int] = {}
+    if len(vis_raw) >= 4:
+        nc = struct.unpack_from("<i", vis_raw, 0)[0]
+        if 0 < nc <= 65536 and 4 + nc * 8 <= len(vis_raw):
+            parent = list(range(nc))
+
+            def _uf_find(x: int) -> int:
+                while parent[x] != x:
+                    parent[x] = parent[parent[x]]
+                    x = parent[x]
+                return x
+
+            def _uf_union(a: int, b: int) -> None:
+                ra, rb = _uf_find(a), _uf_find(b)
+                if ra != rb:
+                    if ra < rb:
+                        parent[rb] = ra
+                    else:
+                        parent[ra] = rb
+
+            for c_i in range(nc):
+                pvs_ofs = struct.unpack_from("<i", vis_raw, 4 + c_i * 8)[0]
+                if pvs_ofs < 0 or pvs_ofs >= len(vis_raw):
+                    continue
+                p_i = pvs_ofs
+                cl_i = 0
+                while cl_i < nc and p_i < len(vis_raw):
+                    bv = vis_raw[p_i]
+                    p_i += 1
+                    if bv == 0:
+                        if p_i >= len(vis_raw):
+                            break
+                        cl_i += vis_raw[p_i] * 8
+                        p_i += 1
+                    else:
+                        for bit in range(8):
+                            if (bv & (1 << bit)) and cl_i + bit < nc:
+                                _uf_union(c_i, cl_i + bit)
+                        cl_i += 8
+            for c_i in range(nc):
+                cluster_comp[c_i] = _uf_find(c_i)
+
+    def _comp_of(pt: Vec3) -> int:
+        if not cluster_comp or not bsp_leafs:
+            return -1
+        li = _leaf_at(pt)
+        if 0 <= li < num_leafs:
+            cl = int(bsp_leafs[li][1])
+            return cluster_comp.get(cl, -1) if cl >= 0 else -1
+        return -1
+
+    face_comp: dict[int, int] = {}
+    face_leaf_info: dict[int, tuple[Vec3, int]] = {}
+    comp_boxes: dict[int, list[float]] = {}  # comp -> [minx,miny,minz, maxx,maxy,maxz]
+    for lf in bsp_leafs:
+        cl = int(lf[1])
+        if cl < 0:
+            continue
+        is_sky_lf = sky_area is not None and (int(lf[2]) & 0x1FF) == sky_area
+        comp = cluster_comp.get(cl, -1)
+        if comp >= 0 and not is_sky_lf and not (lf[0] & 1):
+            bx = comp_boxes.get(comp)
+            if bx is None:
+                comp_boxes[comp] = [float(lf[3]), float(lf[4]), float(lf[5]), float(lf[6]), float(lf[7]), float(lf[8])]
+            else:
+                if lf[3] < bx[0]: bx[0] = float(lf[3])
+                if lf[4] < bx[1]: bx[1] = float(lf[4])
+                if lf[5] < bx[2]: bx[2] = float(lf[5])
+                if lf[6] > bx[3]: bx[3] = float(lf[6])
+                if lf[7] > bx[4]: bx[4] = float(lf[7])
+                if lf[8] > bx[5]: bx[5] = float(lf[8])
+        flf, nlf = int(lf[9]), int(lf[10])
+        if nlf > 0 and flf + nlf <= num_leaffaces:
+            lctr: Vec3 = ((lf[3] + lf[6]) * 0.5, (lf[4] + lf[7]) * 0.5, (lf[5] + lf[8]) * 0.5)
+            for k in range(nlf):
+                fi_k = int(leaffaces[flf + k])
+                if fi_k not in face_comp and comp >= 0:
+                    face_comp[fi_k] = comp
+                if fi_k not in face_leaf_info:
+                    face_leaf_info[fi_k] = (lctr, flf + k)
+
+    pvs_components: list[dict[str, Any]] = [
+        {"comp": c_id, "mins": bx[:3], "maxs": bx[3:]}
+        for c_id, bx in sorted(comp_boxes.items())
+    ]
+    emit_tri_comps = len(pvs_components) > 1
+
+    def _is_in_playable_envelope(pt: Vec3) -> bool:
+        if not anchor_pts:
+            return True
+        return (
+            play_min[0] - 800.0 <= pt[0] <= play_max[0] + 800.0
+            and play_min[1] - 800.0 <= pt[1] <= play_max[1] + 800.0
+            and play_min[2] - 400.0 <= pt[2] <= play_max[2] + 600.0
+        )
+
+    def _is_in_3d_skybox(pt: Vec3) -> bool:
+        if sky_area is not None:
+            return _area_of(pt) == sky_area
+        if sky3d_info is not None and not _is_in_playable_envelope(pt):
+            return True
+        return False
 
     num_str_table = len(str_table_raw) // 4
     str_offsets = struct.unpack_from(f"<{num_str_table}i", str_table_raw, 0) if num_str_table else ()
@@ -595,14 +812,17 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
     texinfo_flags: list[int] = []
     texinfo_mats: list[str] = []
     texinfo_uv_proj: list[tuple[tuple[float, float, float, float], tuple[float, float, float, float], float, float]] = []
+    texinfo_lm_proj: list[tuple[tuple[float, float, float, float], tuple[float, float, float, float]]] = []
     for i in range(num_texinfo):
         base = i * 72
         s0, s1, s2, s3, t0, t1, t2, t3 = struct.unpack_from("<8f", texinfo_raw, base)
+        ls0, ls1, ls2, ls3, lt0, lt1, lt2, lt3 = struct.unpack_from("<8f", texinfo_raw, base + 32)
         flags, td_idx = struct.unpack_from("<ii", texinfo_raw, base + 64)
         mat_name, tw, th = _texdata_info(td_idx)
         texinfo_flags.append(flags)
         texinfo_mats.append(mat_name)
         texinfo_uv_proj.append(((s0, s1, s2, s3), (t0, t1, t2, t3), float(tw), float(th)))
+        texinfo_lm_proj.append(((ls0, ls1, ls2, ls3), (lt0, lt1, lt2, lt3)))
 
     num_disp = len(dispinfo_raw) // _DISPINFO_STRIDE
     num_dispverts = len(dispverts_raw) // 20
@@ -614,16 +834,78 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
     world_num_faces = models[0][11] if models else (len(faces_raw) // 56)
 
     # Compact flat interleaved triangle buffer for WebGL: [x,y,z, nx,ny,nz, r,g,b] (9 floats/vert)
-    # Plus parallel material indices + UVs so Textured mode works on compiled Valve .bsp maps too.
+    # Plus parallel material indices, UVs, lightmap UVs, and displacement blend alphas.
     world_verts_flat: list[float] = []
     world_uvs_flat: list[float] = []
+    world_luvs_flat: list[float] = []
+    world_alphas_flat: list[float] = []
     world_mat_table: list[str] = []
     world_mat_to_idx: dict[str, int] = {}
     world_tri_mats: list[int] = []
+    world_tri_comps: list[int] = []
+    glass_hints: list[list[float]] = []
+    sky3d_verts_flat: list[float] = []
+    sky3d_uvs_flat: list[float] = []
+    sky3d_luvs_flat: list[float] = []
+    sky3d_alphas_flat: list[float] = []
+    sky3d_tri_mats: list[int] = []
     face_count_kept = 0
     disp_count_kept = 0
     geom_mins = [1e9, 1e9, 1e9]
     geom_maxs = [-1e9, -1e9, -1e9]
+
+    # Deferred height-sorted VRAD baked lightmap atlas (`sqrt(clamp(lin / 4.0, 0, 1))` in RGBA8, 1px clamped border)
+    _LM_MAX_W = 2048
+    _LM_MAX_H = 4096
+    _LM_SCALE = 4.0
+    lm_raw_patches: list[tuple[int, int, int, bytearray]] = []  # (patch_id, lm_w, lm_h, rgba)
+    lm_vert_refs: list[tuple[int, float, float]] = []  # per emitted world vertex
+    sky3d_lm_vert_refs: list[tuple[int, float, float]] = []  # per emitted 3D skybox vertex
+
+    def _collect_face_lightmap(
+        lightofs: int,
+        style0: int,
+        lm_w: int,
+        lm_h: int,
+        flags: int,
+    ) -> tuple[int, int, int] | None:
+        if (
+            not light_raw
+            or lightofs < 0
+            or style0 == 255
+            or (flags & 0x400)
+            or lm_w <= 0
+            or lm_h <= 0
+            or lm_w > 256
+            or lm_h > 256
+        ):
+            return None
+        need = lm_w * lm_h * 4
+        if lightofs + need > len(light_raw):
+            return None
+
+        patch = bytearray(lm_w * lm_h * 4)
+        inv_255 = 1.0 / 255.0
+        _LOG_BIAS = 1.0 / 64.0
+        _LOG_SCALE = 255.0 / 14.0
+        for pi in range(lm_w * lm_h):
+            off = lightofs + pi * 4
+            r_b, g_b, b_b, exp_b = struct.unpack_from("<3Bb", light_raw, off)
+            mul = math.ldexp(inv_255, exp_b)
+            lr = r_b * mul
+            lg = g_b * mul
+            lb = b_b * mul
+            di = pi * 4
+            er = int((math.log2(lr + _LOG_BIAS) + 6.0) * _LOG_SCALE + 0.5) if lr > 0.0 else 0
+            eg = int((math.log2(lg + _LOG_BIAS) + 6.0) * _LOG_SCALE + 0.5) if lg > 0.0 else 0
+            eb = int((math.log2(lb + _LOG_BIAS) + 6.0) * _LOG_SCALE + 0.5) if lb > 0.0 else 0
+            patch[di] = 255 if er >= 255 else (0 if er <= 0 else er)
+            patch[di + 1] = 255 if eg >= 255 else (0 if eg <= 0 else eg)
+            patch[di + 2] = 255 if eb >= 255 else (0 if eb <= 0 else eb)
+            patch[di + 3] = 255
+        pid = len(lm_raw_patches)
+        lm_raw_patches.append((pid, lm_w, lm_h, patch))
+        return pid, lm_w, lm_h
 
     def _expand_bounds(p: Vec3) -> None:
         if p[0] < geom_mins[0]:
@@ -667,10 +949,20 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         mat_idx: int,
         uv_proj: tuple[tuple[float, float, float, float], tuple[float, float, float, float], float, float] | None,
         uv_pts: tuple[Vec3, Vec3, Vec3] | None = None,
+        lm_pid: int = -1,
+        luvs: tuple[tuple[float, float], tuple[float, float], tuple[float, float]] | None = None,
+        alphas: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        in_sky3d: bool = False,
+        tri_comp: int = -1,
     ) -> None:
         r, g, bl = round(rgb[0] / 255.0, 3), round(rgb[1] / 255.0, 3), round(rgb[2] / 255.0, 3)
         nx, ny, nz = round(n[0], 3), round(n[1], 3), round(n[2], 3)
-        world_verts_flat.extend(
+        dst_v = sky3d_verts_flat if in_sky3d else world_verts_flat
+        dst_uv = sky3d_uvs_flat if in_sky3d else world_uvs_flat
+        dst_al = sky3d_alphas_flat if in_sky3d else world_alphas_flat
+        dst_lm = sky3d_lm_vert_refs if in_sky3d else lm_vert_refs
+        dst_m = sky3d_tri_mats if in_sky3d else world_tri_mats
+        dst_v.extend(
             (
                 round(a[0], 1), round(a[1], 1), round(a[2], 1), nx, ny, nz, r, g, bl,
                 round(b[0], 1), round(b[1], 1), round(b[2], 1), nx, ny, nz, r, g, bl,
@@ -681,8 +973,19 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         ua, va = _proj_uv(pa, uv_proj)
         ub, vb = _proj_uv(pb, uv_proj)
         uc, vc = _proj_uv(pc, uv_proj)
-        world_uvs_flat.extend((ua, va, ub, vb, uc, vc))
-        world_tri_mats.append(mat_idx)
+        dst_uv.extend((ua, va, ub, vb, uc, vc))
+        dst_al.extend((round(alphas[0], 3), round(alphas[1], 3), round(alphas[2], 3)))
+        if luvs is not None and lm_pid >= 0:
+            dst_lm.append((lm_pid, luvs[0][0], luvs[0][1]))
+            dst_lm.append((lm_pid, luvs[1][0], luvs[1][1]))
+            dst_lm.append((lm_pid, luvs[2][0], luvs[2][1]))
+        else:
+            dst_lm.append((-1, 1.5, 1.5))
+            dst_lm.append((-1, 1.5, 1.5))
+            dst_lm.append((-1, 1.5, 1.5))
+        dst_m.append(mat_idx)
+        if not in_sky3d and emit_tri_comps:
+            world_tri_comps.append(tri_comp)
 
     total_faces = len(faces_raw) // 56
 
@@ -712,15 +1015,22 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
             planenum, side_flag, _on_node, first_edge, num_edges, texinfo_idx, disp_idx = struct.unpack_from(
                 "<HBBihhh", faces_raw, foff
             )
+            style0 = faces_raw[foff + 16]
+            lightofs = struct.unpack_from("<i", faces_raw, foff + 20)[0]
+            lm_min_u, lm_min_v, lm_sz_u, lm_sz_v = struct.unpack_from("<4i", faces_raw, foff + 28)
             if num_edges < 3 or first_edge < 0 or first_edge + num_edges > num_surfedges:
                 continue
+            ti_flags = 0
+            lm_proj = None
             if 0 <= texinfo_idx < num_texinfo:
-                if texinfo_flags[texinfo_idx] & _SKIP_SURF_FLAGS:
+                ti_flags = texinfo_flags[texinfo_idx]
+                if ti_flags & _SKIP_SURF_FLAGS:
                     continue
                 mat = texinfo_mats[texinfo_idx]
                 if mat.lower().startswith("tools/"):
                     continue
                 uv_proj = texinfo_uv_proj[texinfo_idx]
+                lm_proj = texinfo_lm_proj[texinfo_idx]
             else:
                 mat = ""
                 uv_proj = None
@@ -749,11 +1059,27 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
             else:
                 ring = local_ring
 
-            if _is_in_3d_skybox(ring[0]):
+            cx = sum(p[0] for p in ring) / len(ring)
+            cy = sum(p[1] for p in ring) / len(ring)
+            cz = sum(p[2] for p in ring) / len(ring)
+            if 0 <= planenum < num_planes:
+                pnx, pny, pnz, _, _ = planes[planenum]
+                probe_pt = (cx + pnx * 4.0, cy + pny * 4.0, cz + pnz * 4.0)
+            else:
+                probe_pt = (cx, cy, cz)
+            in_sky3d = _is_in_3d_skybox(probe_pt)
+            in_play_env = _is_in_playable_envelope(probe_pt)
+            if in_sky3d:
+                if sky3d_info is None:
+                    continue
+            elif sky_area is None and not in_play_env:
                 continue
 
             mat_idx = _mat_index(mat)
             rgb = _material_color_rgb(mat)
+            fcomp = face_comp.get(fi, -1) if not has_xform else _comp_of(probe_pt)
+            if fcomp < 0 and not in_sky3d:
+                fcomp = _comp_of(probe_pt)
 
             # Displacement surface (e.g. Upward's mountain cliffs & rolling hills!)
             if allow_displacements and disp_idx >= 0 and disp_idx < num_disp and len(ring) == 4:
@@ -769,6 +1095,7 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
                         # Downsample power=4 (17x17 -> 9x9) to keep standalone JSON lean while preserving cliff silhouettes
                         step = 2 if power == 4 else 1
                         pts_grid: list[list[Vec3]] = []
+                        alpha_grid: list[list[float]] = []
                         for r_i in range(0, grid_n, step):
                             v_t = r_i / (grid_n - 1)
                             left = (
@@ -782,48 +1109,86 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
                                 c[3][2] + (c[2][2] - c[3][2]) * v_t,
                             )
                             row_pts: list[Vec3] = []
+                            row_al: list[float] = []
                             for c_i in range(0, grid_n, step):
                                 u_t = c_i / (grid_n - 1)
                                 bx = left[0] + (right[0] - left[0]) * u_t
                                 by = left[1] + (right[1] - left[1]) * u_t
                                 bz = left[2] + (right[2] - left[2]) * u_t
-                                dvx, dvy, dvz, ddist, _alpha = _DISPVERT_STRUCT.unpack_from(
+                                dvx, dvy, dvz, ddist, dalpha = _DISPVERT_STRUCT.unpack_from(
                                     dispverts_raw, (dv_start + r_i * grid_n + c_i) * 20
                                 )
                                 pt = (bx + dvx * ddist, by + dvy * ddist, bz + dvz * ddist)
-                                _expand_bounds(pt)
+                                if not in_sky3d and in_play_env:
+                                    _expand_bounds(pt)
                                 row_pts.append(pt)
+                                row_al.append(max(0.0, min(1.0, dalpha / 255.0)))
                             pts_grid.append(row_pts)
+                            alpha_grid.append(row_al)
 
                         gn = len(pts_grid)
+                        lm_info = _collect_face_lightmap(lightofs, style0, lm_sz_u + 1, lm_sz_v + 1, ti_flags)
                         for r_i in range(gn - 1):
                             for c_i in range(gn - 1):
                                 p00 = pts_grid[r_i][c_i]
                                 p10 = pts_grid[r_i + 1][c_i]
                                 p11 = pts_grid[r_i + 1][c_i + 1]
                                 p01 = pts_grid[r_i][c_i + 1]
+                                a00 = alpha_grid[r_i][c_i]
+                                a10 = alpha_grid[r_i + 1][c_i]
+                                a11 = alpha_grid[r_i + 1][c_i + 1]
+                                a01 = alpha_grid[r_i][c_i + 1]
                                 n1 = _normalize(_cross(_sub(p11, p00), _sub(p10, p00)))
                                 n2 = _normalize(_cross(_sub(p01, p00), _sub(p11, p00)))
-                                _emit_tri(p00, p11, p10, n1, rgb, mat_idx, uv_proj)
-                                _emit_tri(p00, p01, p11, n2, rgb, mat_idx, uv_proj)
+                                if lm_info is not None:
+                                    pid, lw, lh = lm_info
+                                    inv_g = 1.0 / max(1, gn - 1)
+                                    lu00 = (0.5 + (c_i * inv_g) * (lw - 1), 0.5 + (r_i * inv_g) * (lh - 1))
+                                    lu10 = (0.5 + (c_i * inv_g) * (lw - 1), 0.5 + ((r_i + 1) * inv_g) * (lh - 1))
+                                    lu11 = (0.5 + ((c_i + 1) * inv_g) * (lw - 1), 0.5 + ((r_i + 1) * inv_g) * (lh - 1))
+                                    lu01 = (0.5 + ((c_i + 1) * inv_g) * (lw - 1), 0.5 + (r_i * inv_g) * (lh - 1))
+                                    _emit_tri(p00, p11, p10, n1, rgb, mat_idx, uv_proj, lm_pid=pid, luvs=(lu00, lu11, lu10), alphas=(a00, a11, a10), in_sky3d=in_sky3d, tri_comp=fcomp)
+                                    _emit_tri(p00, p01, p11, n2, rgb, mat_idx, uv_proj, lm_pid=pid, luvs=(lu00, lu01, lu11), alphas=(a00, a01, a11), in_sky3d=in_sky3d, tri_comp=fcomp)
+                                else:
+                                    _emit_tri(p00, p11, p10, n1, rgb, mat_idx, uv_proj, alphas=(a00, a11, a10), in_sky3d=in_sky3d, tri_comp=fcomp)
+                                    _emit_tri(p00, p01, p11, n2, rgb, mat_idx, uv_proj, alphas=(a00, a01, a11), in_sky3d=in_sky3d, tri_comp=fcomp)
                         disp_count_kept += 1
                         continue
 
-            # Standard planar BSP face
+            # Standard planar BSP face (Source stores both directions of a plane; do NOT flip by side_flag)
             if planenum < num_planes:
                 px, py, pz, _, _ = planes[planenum]
-                n = (-px, -py, -pz) if side_flag else (px, py, pz)
+                n = (px, py, pz)
                 if has_rot:
                     n = _normalize(_rotate_source_angles(n, angles))
             else:
                 n = _normalize(_cross(_sub(ring[2], ring[0]), _sub(ring[1], ring[0])))
 
-            for pt in ring:
-                _expand_bounds(pt)
+            if not in_sky3d and in_play_env:
+                for pt in ring:
+                    _expand_bounds(pt)
+            lm_info = _collect_face_lightmap(lightofs, style0, lm_sz_u + 1, lm_sz_v + 1, ti_flags) if lm_proj is not None else None
+            ring_luvs: list[tuple[float, float]] | None = None
+            lm_pid = -1
+            if lm_info is not None and lm_proj is not None:
+                lm_pid, _lw, _lh = lm_info
+                lsv, ltv = lm_proj
+                ring_luvs = [
+                    (
+                        lsv[0] * lp[0] + lsv[1] * lp[1] + lsv[2] * lp[2] + lsv[3] - lm_min_u + 0.5,
+                        ltv[0] * lp[0] + ltv[1] * lp[1] + ltv[2] * lp[2] + ltv[3] - lm_min_v + 0.5,
+                    )
+                    for lp in local_ring
+                ]
+            # Record leaf center & LEAFFACES order with material key (filtered by resolved translucent mode in scene.py)
+            if not in_sky3d and not has_xform and fi in face_leaf_info:
+                lctr, lf_idx = face_leaf_info[fi]
+                glass_hints.append([round(cx, 1), round(cy, 1), round(cz, 1), round(lctr[0], 1), round(lctr[1], 1), round(lctr[2], 1), lf_idx, mat.upper()])
             # Source face winding is clockwise when viewed from front -> emit CCW fan `(0, i+1, i)`
             for i in range(1, len(ring) - 1):
                 uv_pts = (local_ring[0], local_ring[i + 1], local_ring[i]) if has_xform else None
-                _emit_tri(ring[0], ring[i + 1], ring[i], n, rgb, mat_idx, uv_proj, uv_pts=uv_pts)
+                tri_luvs = (ring_luvs[0], ring_luvs[i + 1], ring_luvs[i]) if ring_luvs is not None else None
+                _emit_tri(ring[0], ring[i + 1], ring[i], n, rgb, mat_idx, uv_proj, uv_pts=uv_pts, lm_pid=lm_pid, luvs=tri_luvs, in_sky3d=in_sky3d, tri_comp=fcomp)
             face_count_kept += 1
 
     _extract_face_range(world_first_face, world_num_faces, allow_displacements=True)
@@ -853,8 +1218,319 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
             allow_displacements=False,
         )
 
-    # Filter out 3D-skybox static props too
-    kept_props = [p for p in sprp_placements if not _is_in_3d_skybox(p["origin"])]
+    # Build pure-Python BSP ambient cube + sun-visibility + local light sampler (H7)
+    num_amb_idx = len(amb_idx_raw) // 4
+    amb_index = [struct.unpack_from("<HH", amb_idx_raw, i * 4) for i in range(num_amb_idx)] if num_amb_idx else []
+    num_amb_samp = len(amb_lit_raw) // 28
+
+    sun_to_dir: Vec3 = (0.45, -0.35, 0.82)
+    bsp_local_lights: list[tuple[Vec3, tuple[float, float, float], bool, Vec3, float, float]] = []
+    for re_e in raw_entities:
+        rc = re_e["classname"].lower()
+        rp = re_e["properties"]
+        if rc == "light_environment":
+            ang_s = _parse_vec3(rp.get("angles")) or (0.0, 135.0, 0.0)
+            try:
+                sp_deg = float(rp.get("pitch", str(ang_s[0])))
+            except ValueError:
+                sp_deg = -45.0
+            pr, yr = math.radians(sp_deg), math.radians(ang_s[1])
+            sun_to_dir = (-math.cos(yr) * math.cos(pr), -math.sin(yr) * math.cos(pr), -math.sin(pr))
+        elif rc in ("light", "light_spot"):
+            lo = _parse_vec3(rp.get("origin"))
+            if lo is None:
+                continue
+            raw_l = rp.get("_lighthdr") or rp.get("_lightHDR")
+            if not raw_l or raw_l.strip().startswith("-1"):
+                raw_l = rp.get("_light", "255 255 255 200")
+            try:
+                parts = [float(x) for x in raw_l.split()]
+                bri = parts[3] if len(parts) >= 4 else 200.0
+                if len(parts) >= 3 and bri > 1.0:
+                    lcol = (
+                        (max(0.0, min(1.0, parts[0] / 255.0)) ** 2.2) * (bri / 255.0),
+                        (max(0.0, min(1.0, parts[1] / 255.0)) ** 2.2) * (bri / 255.0),
+                        (max(0.0, min(1.0, parts[2] / 255.0)) ** 2.2) * (bri / 255.0),
+                    )
+                    is_sp = rc == "light_spot"
+                    sdir: Vec3 = (0.0, 0.0, -1.0)
+                    ic, oc = -1.0, -1.0
+                    if is_sp:
+                        sa = _parse_vec3(rp.get("angles")) or (0.0, 0.0, 0.0)
+                        sp = float(rp.get("pitch", str(sa[0])))
+                        pr, yr = math.radians(sp), math.radians(sa[1])
+                        sdir = (math.cos(yr) * math.cos(pr), math.sin(yr) * math.cos(pr), math.sin(pr))
+                        ic = math.cos(math.radians(float(rp.get("_inner_cone", "30"))))
+                        oc = math.cos(math.radians(float(rp.get("_cone", "50"))))
+                    bsp_local_lights.append((lo, lcol, is_sp, sdir, ic, oc))
+            except (ValueError, IndexError):
+                pass
+
+    def _is_solid(pt: Vec3) -> bool:
+        li = _leaf_at(pt)
+        return 0 <= li < num_leafs and bool(bsp_leafs[li][0] & 1)
+
+    def _hit_is_sky_brush(li: int, q: Vec3) -> bool:
+        if not (0 <= li < num_leafs) or not bsp_brushes or not bsp_brushsides or not leafbrushes:
+            return False
+        lf = bsp_leafs[li]
+        flb, nlb = lf[11], lf[12]
+        if nlb == 0 or flb + nlb > num_leafbrushes:
+            return False
+        qx, qy, qz = q
+        hit_sky = False
+        hit_non_sky = False
+        for k in range(flb, flb + nlb):
+            bi = leafbrushes[k]
+            if bi >= num_brushes:
+                continue
+            fs, ns, b_contents = bsp_brushes[bi]
+            if not (b_contents & 1) or fs < 0 or fs + ns > num_brushsides:
+                continue
+            inside = True
+            has_sky_side = False
+            for si in range(fs, fs + ns):
+                pidx, tidx, _disp, _bevel = bsp_brushsides[si]
+                if pidx < num_planes:
+                    pnx, pny, pnz, pd, _ = planes[pidx]
+                    if pnx * qx + pny * qy + pnz * qz - pd > 1.5:
+                        inside = False
+                        break
+                if 0 <= tidx < num_texinfo and (texinfo_flags[tidx] & (SURF_SKY | SURF_SKY2D)):
+                    has_sky_side = True
+            if inside:
+                if has_sky_side:
+                    hit_sky = True
+                else:
+                    hit_non_sky = True
+        return hit_sky and not hit_non_sky
+
+    def _sun_visible_bsp(pt: Vec3) -> float:
+        if not bsp_leafs:
+            return 1.0
+        dx, dy, dz = sun_to_dir
+        prev_t = 0.0
+        for t in (*range(12, 400, 12), *range(400, 3000, 48)):
+            q = (pt[0] + dx * t, pt[1] + dy * t, pt[2] + dz * t)
+            li = _leaf_at(q)
+            if 0 <= li < num_leafs and (bsp_leafs[li][0] & 1):
+                lo, hi = prev_t, float(t)
+                for _ in range(4):
+                    mid = 0.5 * (lo + hi)
+                    mli = _leaf_at((pt[0] + dx * mid, pt[1] + dy * mid, pt[2] + dz * mid))
+                    if 0 <= mli < num_leafs and (bsp_leafs[mli][0] & 1):
+                        hi = mid
+                    else:
+                        lo = mid
+                hit_q = (pt[0] + dx * (hi + 0.5), pt[1] + dy * (hi + 0.5), pt[2] + dz * (hi + 0.5))
+                hit_li = _leaf_at(hit_q)
+                return 1.0 if _hit_is_sky_brush(hit_li, hit_q) else 0.0
+            prev_t = float(t)
+        return 1.0
+
+    def _point_vis_bsp(a: Vec3, b: Vec3) -> bool:
+        dx, dy, dz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if dist < 8.0 or not bsp_leafs:
+            return True
+        inv_d = 1.0 / dist
+        step = max(24.0, dist / 12.0)
+        t = 16.0
+        while t < dist - 16.0:
+            if _is_solid((a[0] + dx * inv_d * t, a[1] + dy * inv_d * t, a[2] + dz * inv_d * t)):
+                return False
+            t += step
+        return True
+
+    def _sample_ambient_cube(pt: Vec3, *, include_local: bool = False) -> tuple[list[float], float]:
+        cube = [0.15] * 18
+        sample_pt = pt
+        if bsp_leafs and amb_index and num_amb_samp:
+            chosen_li = -1
+            for ox, oy, oz in ((0.0, 0.0, 0.0), (0.0, 0.0, 24.0), (32.0, 0.0, 16.0), (-32.0, 0.0, 16.0), (0.0, 32.0, 16.0), (0.0, -32.0, 16.0), (0.0, 0.0, 48.0), (0.0, 0.0, -16.0)):
+                cand = (pt[0] + ox, pt[1] + oy, pt[2] + oz)
+                li = _leaf_at(cand)
+                if 0 <= li < len(amb_index) and amb_index[li][0] > 0:
+                    chosen_li = li
+                    sample_pt = cand
+                    break
+            if chosen_li >= 0:
+                cnt, first = amb_index[chosen_li]
+                lf = bsp_leafs[chosen_li]
+                mnx, mny, mnz, mxx, mxy, mxz = lf[3], lf[4], lf[5], lf[6], lf[7], lf[8]
+                fx = (sample_pt[0] - mnx) / max(1.0, mxx - mnx) * 255.0
+                fy = (sample_pt[1] - mny) / max(1.0, mxy - mny) * 255.0
+                fz = (sample_pt[2] - mnz) / max(1.0, mxz - mnz) * 255.0
+                best_si = first
+                best_d2 = 1e18
+                for si in range(first, min(first + cnt, num_amb_samp)):
+                    so = si * 28
+                    sx, sy, sz = amb_lit_raw[so + 24], amb_lit_raw[so + 25], amb_lit_raw[so + 26]
+                    d2 = (sx - fx) ** 2 + (sy - fy) ** 2 + (sz - fz) ** 2
+                    if d2 < best_d2:
+                        best_d2 = d2
+                        best_si = si
+                so = best_si * 28
+                for side_i in range(6):
+                    rb, gb, bb, eb = struct.unpack_from("<3Bb", amb_lit_raw, so + side_i * 4)
+                    mul = math.ldexp(1.0, eb)
+                    cube[side_i * 3] = rb * mul
+                    cube[side_i * 3 + 1] = gb * mul
+                    cube[side_i * 3 + 2] = bb * mul
+        if include_local and bsp_local_lights:
+            contribs: list[tuple[float, Vec3, Vec3, tuple[float, float, float]]] = []
+            for lo, lcol, is_sp, sdir, ic, oc in bsp_local_lights:
+                vx, vy, vz = lo[0] - sample_pt[0], lo[1] - sample_pt[1], lo[2] - sample_pt[2]
+                dist = math.sqrt(vx * vx + vy * vy + vz * vz)
+                if dist > 900.0 or dist < 1.0:
+                    continue
+                lx, ly, lz = vx / dist, vy / dist, vz / dist
+                spot = 1.0
+                if is_sp:
+                    cval = -(lx * sdir[0] + ly * sdir[1] + lz * sdir[2])
+                    if cval <= oc:
+                        continue
+                    spot = min(1.0, max(0.0, (cval - oc) / max(1e-4, ic - oc)))
+                atten = min(4.0, 10000.0 / max(100.0, dist * dist)) * spot
+                rad = (lcol[0] * atten, lcol[1] * atten, lcol[2] * atten)
+                sc = max(rad)
+                if sc > 0.02:
+                    contribs.append((sc, lo, (lx, ly, lz), rad))
+            contribs.sort(key=lambda it: it[0], reverse=True)
+            used = 0
+            for _sc, lo, (lx, ly, lz), rad in contribs:
+                if used >= 4:
+                    break
+                if not _point_vis_bsp(sample_pt, lo):
+                    continue
+                used += 1
+                axes = (
+                    (0, lx) if lx > 0 else (1, -lx),
+                    (2, ly) if ly > 0 else (3, -ly),
+                    (4, lz) if lz > 0 else (5, -lz),
+                )
+                for ai, wgt in axes:
+                    cube[ai * 3] += rad[0] * wgt
+                    cube[ai * 3 + 1] += rad[1] * wgt
+                    cube[ai * 3 + 2] += rad[2] * wgt
+        return [round(v, 4) for v in cube], _sun_visible_bsp(sample_pt)
+
+    # Split playable vs 3D-skybox static props and compute compiled ambient cubes + sun visibility
+    kept_props: list[dict[str, Any]] = []
+    sky3d_props: list[dict[str, Any]] = []
+    for sp in sprp_placements:
+        org = sp["origin"]
+        lo_pt = sp.get("lighting_origin")
+        q = lo_pt if lo_pt is not None else (org[0], org[1], org[2] + 24.0)
+        if _is_solid(q):
+            q = (org[0], org[1], org[2] + 24.0)
+        # Classify using an open air probe above the prop origin so sunken skybox rocks/boulders stay in sky3d
+        prop_in_sky = False
+        if sky_area is not None:
+            for dz in (24.0, 48.0, 8.0, 0.0, 96.0):
+                probe = (org[0], org[1], org[2] + dz)
+                pa = _area_of(probe)
+                if pa > 0:
+                    prop_in_sky = (pa == sky_area)
+                    break
+            else:
+                prop_in_sky = _is_in_3d_skybox(q)
+        else:
+            prop_in_sky = _is_in_3d_skybox(q)
+        if prop_in_sky:
+            if sky3d_info is not None:
+                acube, svis = _sample_ambient_cube(q, include_local=False)
+                sky3d_props.append(dict(sp, ambient_cube=acube, sun_vis=svis))
+        elif sky_area is not None or _is_in_playable_envelope(org):
+            acube, svis = _sample_ambient_cube(q, include_local=True)
+            kept_props.append(dict(sp, ambient_cube=acube, sun_vis=svis, comp=_comp_of(q)))
+
+    # Pre-sample compiled lighting for dynamic props and pickups in raw_entities
+    for re_e in raw_entities:
+        rc = re_e["classname"].lower()
+        if rc.startswith("prop_dynamic") or rc.startswith("prop_physics") or rc.startswith("item_healthkit") or rc.startswith("item_ammopack"):
+            org = _parse_vec3(re_e["properties"].get("origin"))
+            if org is not None:
+                q = (org[0], org[1], org[2] + 24.0)
+                acube, svis = _sample_ambient_cube(q, include_local=True)
+                re_e["ambient_cube"] = acube
+                re_e["sun_vis"] = svis
+                re_e["comp"] = _comp_of(q)
+
+    # Extract compiled BSP `LUMP_OVERLAYS` (352-byte records matching studio/render.py)
+    overlays_out: list[dict[str, Any]] = []
+    num_ov = len(overlays_raw) // 352
+    for oi in range(num_ov):
+        ob = oi * 352
+        _oid, ov_tex, _fc = struct.unpack_from("<ihH", overlays_raw, ob)
+        if not (0 <= ov_tex < num_texinfo):
+            continue
+        ov_mat = texinfo_mats[ov_tex]
+        if not ov_mat or ov_mat.lower().startswith("tools/"):
+            continue
+        u0, u1, v0, v1 = struct.unpack_from("<4f", overlays_raw, ob + 264)
+        uvp = struct.unpack_from("<12f", overlays_raw, ob + 280)
+        org_x, org_y, org_z = struct.unpack_from("<3f", overlays_raw, ob + 328)
+        nrm_x, nrm_y, nrm_z = struct.unpack_from("<3f", overlays_raw, ob + 340)
+        bu = (uvp[2], uvp[5], uvp[8])
+        nrm = (nrm_x, nrm_y, nrm_z)
+        bv = _cross(nrm, bu)
+        if uvp[11] == 1.0:
+            bv = (-bv[0], -bv[1], -bv[2])
+        pts: list[list[float]] = []
+        for qi in range(4):
+            qx, qy = uvp[qi * 3], uvp[qi * 3 + 1]
+            pts.append([
+                round(org_x + bu[0] * qx + bv[0] * qy + nrm_x * 0.6, 2),
+                round(org_y + bu[1] * qx + bv[1] * qy + nrm_y * 0.6, 2),
+                round(org_z + bu[2] * qx + bv[2] * qy + nrm_z * 0.6, 2),
+            ])
+        ov_q = (org_x + nrm_x * 8.0, org_y + nrm_y * 8.0, org_z + nrm_z * 8.0)
+        ov_sky = _is_in_3d_skybox(ov_q)
+        if ov_sky and sky3d_info is None:
+            continue
+        ov_cube, ov_svis = _sample_ambient_cube(ov_q, include_local=True)
+        render_order = (_fc >> 14) & 0x3
+        overlays_out.append(
+            {
+                "material": ov_mat.upper(),
+                "verts": pts,
+                "uvs": [[round(u0, 4), round(v0, 4)], [round(u0, 4), round(v1, 4)], [round(u1, 4), round(v1, 4)], [round(u1, 4), round(v0, 4)]],
+                "normal": [round(nrm_x, 4), round(nrm_y, 4), round(nrm_z, 4)],
+                "ambient_cube": ov_cube,
+                "sun_vis": ov_svis,
+                "in_sky3d": ov_sky,
+                "comp": -1 if ov_sky else _comp_of(ov_q),
+                "render_order": render_order,
+                "_order_idx": oi,
+            }
+        )
+    overlays_out.sort(key=lambda item: (item["render_order"], item["_order_idx"]))
+    for ov in overlays_out:
+        ov.pop("_order_idx", None)
+
+    # Extract playable underwater leaf volumes (exclude 3D-skybox water leaves!)
+    water_volumes: list[dict[str, Any]] = []
+    seen_wboxes: set[tuple[int, int, int, int, int, int]] = set()
+    for lf in bsp_leafs:
+        lw_id = lf[13]
+        if 0 <= lw_id < num_lwd and not (lf[0] & 1):
+            if sky_area is not None and (int(lf[2]) & 0x1FF) == sky_area:
+                continue
+            wbox = (lf[3], lf[4], lf[5], lf[6], lf[7], lf[8])
+            if wbox in seen_wboxes:
+                continue
+            seen_wboxes.add(wbox)
+            surf_z, _min_z, surf_ti, _pad = leafwaterdata[lw_id]
+            wmat = texinfo_mats[surf_ti].upper() if 0 <= surf_ti < num_texinfo else ""
+            water_volumes.append(
+                {
+                    "mins": [float(lf[3]), float(lf[4]), float(lf[5])],
+                    "maxs": [float(lf[6]), float(lf[7]), float(lf[8])],
+                    "surface_z": round(float(surf_z), 2),
+                    "material": wmat,
+                }
+            )
 
     # Resolve brush-entity origins from dmodels (`model: "*12"`)
     model_bounds: dict[str, tuple[Vec3, Vec3]] = {}
@@ -862,14 +1538,104 @@ def extract_bsp_preview_geometry(bsp_path: str | Path) -> dict[str, Any]:
         m = models[mi]
         model_bounds[f"*{mi}"] = ((m[0], m[1], m[2]), (m[3], m[4], m[5]))
 
+    # Finalize height-sorted shelf-packed VRAD lightmap atlas PNG and normalize lightmap UVs to [0, 1]
+    lightmap_info: dict[str, Any] | None = None
+    if lm_raw_patches:
+        sorted_patches = sorted(lm_raw_patches, key=lambda item: (-item[2], -item[1]))
+        lm_shelf_x = 4
+        lm_shelf_y = 0
+        lm_shelf_h = 4
+        placed: list[tuple[int, int, int, int, bytearray]] = []
+        pid_offsets: dict[int, tuple[int, int]] = {}
+        overflow_count = 0
+        for pid, lw, lh, patch in sorted_patches:
+            pw, ph = lw + 2, lh + 2
+            if lm_shelf_x + pw > _LM_MAX_W:
+                lm_shelf_x = 0
+                lm_shelf_y += lm_shelf_h
+                lm_shelf_h = 0
+            if lm_shelf_y + ph > _LM_MAX_H:
+                overflow_count += 1
+                continue
+            ox, oy = lm_shelf_x + 1, lm_shelf_y + 1
+            lm_shelf_x += pw
+            lm_shelf_h = max(lm_shelf_h, ph)
+            placed.append((ox, oy, lw, lh, patch))
+            pid_offsets[pid] = (ox, oy)
+
+        atlas_w = _LM_MAX_W
+        raw_h = max(8, lm_shelf_y + lm_shelf_h)
+        atlas_h = 16
+        while atlas_h < raw_h and atlas_h < _LM_MAX_H:
+            atlas_h <<= 1
+        atlas_rgba = bytearray(atlas_w * atlas_h * 4)
+        for wy in range(3):
+            for wx in range(3):
+                di = (wy * atlas_w + wx) * 4
+                atlas_rgba[di : di + 4] = b"\x6e\x6e\x6e\xff"
+        for ox, oy, lw, lh, patch in placed:
+            for py_i in range(lh):
+                src_row = py_i * lw * 4
+                dst_row = ((oy + py_i) * atlas_w + ox) * 4
+                atlas_rgba[dst_row : dst_row + lw * 4] = patch[src_row : src_row + lw * 4]
+                atlas_rgba[dst_row - 4 : dst_row] = patch[src_row : src_row + 4]
+                atlas_rgba[dst_row + lw * 4 : dst_row + lw * 4 + 4] = patch[src_row + (lw - 1) * 4 : src_row + lw * 4]
+            top_src = (oy * atlas_w + (ox - 1)) * 4
+            top_dst = ((oy - 1) * atlas_w + (ox - 1)) * 4
+            row_bytes = (lw + 2) * 4
+            atlas_rgba[top_dst : top_dst + row_bytes] = atlas_rgba[top_src : top_src + row_bytes]
+            bot_src = ((oy + lh - 1) * atlas_w + (ox - 1)) * 4
+            bot_dst = ((oy + lh) * atlas_w + (ox - 1)) * 4
+            atlas_rgba[bot_dst : bot_dst + row_bytes] = atlas_rgba[bot_src : bot_src + row_bytes]
+        inv_aw = 1.0 / atlas_w
+        inv_ah = 1.0 / atlas_h
+        for refs, dst_flat in ((lm_vert_refs, world_luvs_flat), (sky3d_lm_vert_refs, sky3d_luvs_flat)):
+            for pid, lu, lv in refs:
+                off = pid_offsets.get(pid)
+                if off is not None:
+                    dst_flat.append(round((off[0] + lu) * inv_aw, 5))
+                    dst_flat.append(round((off[1] + lv) * inv_ah, 5))
+                else:
+                    dst_flat.append(round(1.5 * inv_aw, 5))
+                    dst_flat.append(round(1.5 * inv_ah, 5))
+        lm_png = encode_rgba_png(atlas_w, atlas_h, atlas_rgba)
+        lightmap_info = {
+            "width": atlas_w,
+            "height": atlas_h,
+            "scale": _LM_SCALE,
+            "encoding": "log2_6_14",
+            "hdr": use_hdr_lm,
+            "overflow_count": overflow_count,
+            "data_uri": "data:image/png;base64," + base64.b64encode(lm_png).decode("ascii"),
+        }
+    else:
+        world_luvs_flat = []
+        sky3d_luvs_flat = []
+
     return {
         "map_name": path.stem,
         "source_path": str(path),
         "skyname": skyname,
         "world_verts_flat": world_verts_flat,
         "world_uvs_flat": world_uvs_flat,
+        "world_luvs_flat": world_luvs_flat,
+        "world_alphas_flat": world_alphas_flat,
         "world_mat_table": world_mat_table,
         "world_tri_mats": world_tri_mats,
+        "world_tri_comps": world_tri_comps,
+        "pvs_components": pvs_components,
+        "glass_hints": glass_hints,
+        "sky3d": sky3d_info,
+        "sky3d_verts_flat": sky3d_verts_flat,
+        "sky3d_uvs_flat": sky3d_uvs_flat,
+        "sky3d_luvs_flat": sky3d_luvs_flat,
+        "sky3d_alphas_flat": sky3d_alphas_flat,
+        "sky3d_tri_mats": sky3d_tri_mats,
+        "sky3d_static_props": sky3d_props,
+        "overlays": overlays_out,
+        "water_volumes": water_volumes,
+        "has_cubemaps": has_cubemaps,
+        "lightmap": lightmap_info,
         "face_count": face_count_kept,
         "disp_count": disp_count_kept,
         "triangle_count": len(world_verts_flat) // 27,

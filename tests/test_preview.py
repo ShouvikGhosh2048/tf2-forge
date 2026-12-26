@@ -644,6 +644,540 @@ class TestPreviewExtractorsAndServer(unittest.TestCase):
         self.assertEqual([s["material"] for s in subs], ["MAT_A", "MAT_B"])
         self.assertEqual(max(pos[0::3]), 110.0)
 
+    def test_func_detail_stairs_and_decks_render_as_world_brushes(self) -> None:
+        from tf2_forge.maps.kit import add_deck, add_stairs
+
+        m = MapBuilder()
+        m.add_skybox_shell((-512, -512, 0), (512, 512, 384))
+        m.add_sun()
+        add_deck(m, -128, -128, 128, 128, z=128, top_material="WOOD/WOOD_FLOOR002", label="upper_deck")
+        add_stairs(
+            m,
+            (128, -64, 0),
+            (256, 64, 128),
+            ascend_toward="-x",
+            tread_material="METAL/METALSTAIR001A",
+            step_height=16.0,
+            solid=False,
+            label="test_stairs",
+        )
+        vmf = m.build()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vmf_path = Path(tmp) / "detail_test.vmf"
+            vmf_path.write_text(vmf.to_vmf_text(), encoding="utf-8")
+            scene = build_preview_scene(vmf_path, include_prop_meshes=False, include_textures=False)
+
+        self.assertFalse(any(e["classname"] == "func_detail" for e in scene.entities))
+        world_brushes = [b for b in scene.brushes if b["category"] == "world"]
+        clip_brushes = [b for b in scene.brushes if b["category"] == "clip"]
+        self.assertTrue(
+            any("WOOD/WOOD_FLOOR002" in (f["material"] for f in b["faces"]) and b["maxs"][2] == 128.0 for b in world_brushes)
+        )
+        # Individual stair treads are promoted as world brushes while the playerclip ramp stays clip
+        step_brushes = [
+            b for b in world_brushes if "METAL/METALSTAIR001A" in (f["material"] for f in b["faces"])
+        ]
+        self.assertGreaterEqual(len(step_brushes), 6)
+        self.assertGreaterEqual(len(clip_brushes), 1)
+        # All brush IDs must be unique across world + func_detail solids
+        ids = [b["id"] for b in scene.brushes]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_live_lighting_extracts_sun_point_lights_and_fog(self) -> None:
+        m = MapBuilder()
+        m.add_skybox_shell((-512, -512, 0), (512, 512, 384))
+        m.add_sun(pitch=-40.0, yaw=135.0, light="255 230 190 720", ambient="140 180 220 300")
+        m.add_fog(origin=(0, 0, 128), color=(160, 190, 215), start=900.0, end=4800.0, density=0.5)
+        m.add_light((128, -64, 160), color="64 220 245 420")
+        m.add_light((-128, 64, 160), color="255 180 90 280")
+        vmf = m.build()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vmf_path = Path(tmp) / "lit_test.vmf"
+            vmf_path.write_text(vmf.to_vmf_text(), encoding="utf-8")
+            scene = build_preview_scene(vmf_path, include_prop_meshes=False, include_textures=False)
+
+        lg = scene.lighting
+        self.assertTrue(lg["sun"]["has_entity"])
+        # Sun vector points UP (+Z) toward the sun when pitch is negative
+        self.assertGreater(lg["sun"]["dir"][2], 0.5)
+        self.assertAlmostEqual(lg["sun"]["intensity"], 720.0 / 255.0, places=2)
+        self.assertTrue(lg["fog"]["enabled"])
+        self.assertEqual(lg["fog"]["start"], 900.0)
+        self.assertEqual(lg["fog"]["end"], 4800.0)
+        self.assertEqual(len(lg["lights"]), 2)
+        # Brightest light sorted first
+        self.assertEqual(lg["lights"][0]["origin"], [128.0, -64.0, 160.0])
+        self.assertGreater(lg["lights"][0]["intensity"], lg["lights"][1]["intensity"])
+
+    def test_render_material_classification_and_tonemap_extraction(self) -> None:
+        from tf2_forge.render_material import (
+            MODE_ADDITIVE,
+            MODE_ALPHATEST,
+            MODE_OPAQUE,
+            MODE_TRANSLUCENT,
+            MODE_WATER,
+            classify_vmt,
+            extract_tonemap_settings,
+        )
+
+        glass = classify_vmt("glass/glasswindow001a", "LightmappedGeneric", {"$basetexture": "glass/w1", "$translucent": "1"})
+        self.assertEqual(glass.mode, MODE_TRANSLUCENT)
+        self.assertFalse(glass.unlit)
+
+        water = classify_vmt("water/water_2fort", "Water", {"$fogcolor": "{22 70 84}"})
+        self.assertEqual(water.mode, MODE_WATER)
+        self.assertEqual(water.basetexture, "__white__")
+        self.assertAlmostEqual(water.water_color[2], 84.0 / 255.0, places=3)
+
+        grate = classify_vmt("metal/grate01", "LightmappedGeneric", {"$basetexture": "metal/g1", "$alphatest": "1", "$nocull": "1"})
+        self.assertEqual(grate.mode, MODE_ALPHATEST)
+        self.assertTrue(grate.alpha_cutout)
+        self.assertTrue(grate.nocull)
+
+        neon = classify_vmt("passtime/neons/neon_green_solid", "UnlitGeneric", {"$basetexture": "passtime/neons/g"})
+        self.assertEqual(neon.mode, MODE_OPAQUE)
+        self.assertTrue(neon.unlit)
+
+        add_glow = classify_vmt("sprites/glow", "UnlitGeneric", {"$basetexture": "sprites/g", "$additive": "1"})
+        self.assertEqual(add_glow.mode, MODE_ADDITIVE)
+        self.assertTrue(add_glow.unlit)
+
+        tinted = classify_vmt("dev/t", "LightmappedGeneric", {"$basetexture": "dev/t", "$color2": "[0.5 0.25 1.0]", "$alpha": "0.6"})
+        self.assertEqual(tinted.mode, MODE_TRANSLUCENT)
+        self.assertAlmostEqual(tinted.tint[0], 0.5, places=3)
+        self.assertAlmostEqual(tinted.tint[3], 0.6, places=3)
+
+        self.assertTrue(classify_vmt("TOOLS/TOOLSNODRAW", "LightmappedGeneric", {}).skip)
+
+        # Tonemap defaults vs configured env_tonemap_controller
+        m_default = MapBuilder()
+        m_default.add_skybox_shell((-256, -256, 0), (256, 256, 256))
+        tm_def = extract_tonemap_settings(m_default.build().entities, is_hdr=True)
+        self.assertFalse(tm_def["has_controller"])
+        self.assertEqual(tm_def["bloom_scale"], 1.0)
+
+        m_cfg = MapBuilder()
+        m_cfg.add_skybox_shell((-256, -256, 0), (256, 256, 256))
+        m_cfg.add_tonemap_controller(bloom_scale=0.28, auto_exposure_min=0.75, auto_exposure_max=1.35)
+        tm_cfg = extract_tonemap_settings(m_cfg.build().entities, is_hdr=True)
+        self.assertTrue(tm_cfg["has_controller"])
+        self.assertAlmostEqual(tm_cfg["bloom_scale"], 0.28, places=3)
+        self.assertAlmostEqual(tm_cfg["auto_exposure_min"], 0.75, places=3)
+        self.assertAlmostEqual(tm_cfg["auto_exposure_max"], 1.35, places=3)
+
+    def test_scene_promotes_visible_brush_entities_pickups_skins_and_ropes(self) -> None:
+        from tf2_forge.maps.vmf import Brush, Entity
+
+        m = MapBuilder()
+        m.add_skybox_shell((-512, -512, 0), (512, 512, 384))
+        m.add_sun()
+        m.add_tonemap_controller(bloom_scale=0.3)
+        # Visible func_door + func_brush should render as solid world brushes
+        m.vmf.entities.append(
+            Entity(
+                classname="func_door",
+                properties={"targetname": "gate_a", "movedir": "-90 0 0"},
+                brushes=[Brush.box((-64, 0, 0), (64, 16, 128), material="METAL/METALDOOR001")],
+            )
+        )
+        m.vmf.entities.append(
+            Entity(
+                classname="func_brush",
+                properties={"targetname": "glass_pane"},
+                brushes=[Brush.box((128, 0, 0), (192, 64, 64), material="GLASS/GLASSWINDOW001A")],
+            )
+        )
+        # Skinned & scaled prop + pickup + hanging rope
+        locker = m.add_prop("models/props_gameplay/resupply_locker.mdl", (0, -128, 0), angles=(0, 90, 0), skin=1)
+        locker.classname = "prop_dynamic"
+        locker.properties["modelscale"] = "1.25"
+        m.add_pickup("health_medium", (96, -128, 0))
+        m.add_rope((-128, 0, 240), (128, 0, 240), slack=140.0, width=2.0)
+        vmf = m.build()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vmf_path = Path(tmp) / "parity_unit.vmf"
+            vmf_path.write_text(vmf.to_vmf_text(), encoding="utf-8")
+            scene = build_preview_scene(vmf_path, include_prop_meshes=False, include_textures=False)
+
+        world_mats = {f["material"] for b in scene.brushes if b["category"] == "world" for f in b["faces"]}
+        self.assertIn("METAL/METALDOOR001", world_mats)
+        self.assertIn("GLASS/GLASSWINDOW001A", world_mats)
+
+        lockers = [e for e in scene.entities if "resupply_locker" in (e.get("model") or "")]
+        self.assertEqual(len(lockers), 1)
+        self.assertEqual(lockers[0]["skin"], 1)
+        self.assertAlmostEqual(lockers[0]["scale"], 1.25, places=3)
+        self.assertTrue(lockers[0]["model"].endswith("#s1b0"))
+
+        medkits = [e for e in scene.entities if e["classname"] == "item_healthkit_medium"]
+        self.assertEqual(len(medkits), 1)
+        self.assertEqual(medkits[0]["model"], "models/items/medkit_medium.mdl")
+
+        self.assertEqual(len(scene.ropes), 1)
+        self.assertGreaterEqual(len(scene.ropes[0]["points"]), 9)
+        self.assertAlmostEqual(scene.ropes[0]["width"], 2.0, places=2)
+        # Midpoint should sag below endpoint Z=240
+        mid_z = scene.ropes[0]["points"][len(scene.ropes[0]["points"]) // 2][2]
+        self.assertLess(mid_z, 238.0)
+        self.assertAlmostEqual(scene.lighting["tonemap"]["bloom_scale"], 0.3, places=3)
+
+    def test_texture_transform_source_fov_and_dx9_vmt_resolution(self) -> None:
+        from tf2_forge.render_material import (
+            classify_vmt,
+            parse_texture_transform,
+            resolve_vmt_from_catalog,
+            source_horizontal_fov,
+        )
+
+        # Source 4:3 fov 75 at 16:9 -> ~91.31 deg
+        self.assertAlmostEqual(source_horizontal_fov(75.0, 16.0 / 9.0), 91.31, places=1)
+
+        # $basetexturetransform parsing ("center .5 .5 scale 4 4 rotate 45 translate 0 0")
+        a, b, c, d, tx, ty = parse_texture_transform("center .5 .5 scale 4 4 rotate 45 translate 0 0")
+        self.assertAlmostEqual(a, 4.0 * 0.70710678, places=3)
+        self.assertAlmostEqual(b, -4.0 * 0.70710678, places=3)
+        self.assertAlmostEqual(c, 4.0 * 0.70710678, places=3)
+        self.assertAlmostEqual(d, 4.0 * 0.70710678, places=3)
+        # Center (0.5, 0.5) is a fixed point
+        self.assertAlmostEqual(a * 0.5 + b * 0.5 + tx, 0.5, places=4)
+        self.assertAlmostEqual(c * 0.5 + d * 0.5 + ty, 0.5, places=4)
+
+        # DX9 / HDR block merging matches studio/vtf.py
+        vmt_map = {
+            "test/metal": (
+                '"LightmappedGeneric"\n{\n'
+                '  "$basetexture" "metal/old"\n'
+                '  "$envmap" "env_cubemap"\n'
+                '  "$envmaptint" "[.6 .6 .6]"\n'
+                '  "lightmappedgeneric_hdr_dx9"\n  {\n    "$envmaptint" "[.25 .25 .25]"\n  }\n'
+                '}\n'
+            )
+        }
+        spec = resolve_vmt_from_catalog(lambda name: vmt_map.get(name.lower()), "test/metal")
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertAlmostEqual(spec.reflect, 0.35 * 0.25, places=3)
+
+        # Curly braces parse as 0..255 even when values <= 4 (e.g. water_underworld "{1 1 1}")
+        w_spec = classify_vmt("water/dark", "Water", {"$fogcolor": "{1 1 1}"})
+        self.assertLess(w_spec.water_color[0], 0.01)
+
+        # Bracket tints above 1.0 are preserved without clamping
+        bright = classify_vmt("dev/bright", "LightmappedGeneric", {"$basetexture": "dev/b", "$color2": "[2 1.5 1]"})
+        self.assertAlmostEqual(bright.tint[0], 2.0, places=3)
+
+    def test_resupply_locker_posed_mesh_matches_studio_mdl_orientation(self) -> None:
+        from tf2_forge.assets import AssetCatalog
+        from tf2_forge.config import find_tf2_install
+        from tf2_forge.preview.mdl_mesh import extract_mdl_mesh
+
+        try:
+            install = find_tf2_install()
+        except Exception:
+            self.skipTest("TF2 install not available")
+        try:
+            from tf2_forge.studio.files import GameFS
+            from tf2_forge.studio.mdl import MDL
+        except ImportError:
+            self.skipTest("Optional studio dependencies not installed")
+
+        mdl_path = "models/props_gameplay/resupply_locker.mdl"
+        catalog = AssetCatalog.from_install(install)
+        prev_mesh = extract_mdl_mesh(catalog, mdl_path, skin=0, posed=True)
+        self.assertIsNotNone(prev_mesh)
+        assert prev_mesh is not None
+        self.assertTrue(prev_mesh.has_mesh)
+
+        studio_mdl = MDL(GameFS(catalog), mdl_path)
+        P, _N, _UV, _groups = studio_mdl.mesh(0, posed=True)
+        s_mins = P.min(axis=0)
+        s_maxs = P.max(axis=0)
+        for axis in range(3):
+            self.assertAlmostEqual(prev_mesh.mins[axis], float(s_mins[axis]), delta=0.25)
+            self.assertAlmostEqual(prev_mesh.maxs[axis], float(s_maxs[axis]), delta=0.25)
+
+    def test_wave2_selfillummask_overlays_sprites_beams_and_vmf_extraction(self) -> None:
+        from tf2_forge.maps.vmf import Brush, Entity
+        from tf2_forge.render_material import classify_vmt
+
+        sim_spec = classify_vmt(
+            "models/props_spytech/computer_wall02",
+            "VertexLitGeneric",
+            {
+                "$basetexture": "models/props_spytech/computer_wall02_noalpha",
+                "$selfillum": "1",
+                "$selfillummask": "models/props_spytech/computer_wall02_selfillum",
+            },
+        )
+        self.assertTrue(sim_spec.selfillum)
+        self.assertEqual(sim_spec.selfillummask, "models/props_spytech/computer_wall02_selfillum")
+
+        blend_spec = classify_vmt(
+            "nature/blendgroundtograss007",
+            "WorldVertexTransition",
+            {
+                "$basetexture": "nature/dirtground009",
+                "$basetexture2": "nature/grass_07",
+                "$blendmodulatetexture": "nature/grass_blendmask",
+            },
+        )
+        self.assertEqual(blend_spec.basetexture, "nature/dirtground009")
+        self.assertEqual(blend_spec.basetexture2, "nature/grass_07")
+        self.assertEqual(blend_spec.blendmodulatetexture, "nature/grass_blendmask")
+
+        m = MapBuilder()
+        m.add_skybox_shell((-512, -512, 0), (512, 512, 384))
+        wall = m.add_box((256, -128, 0), (288, 128, 192), material="BRICK/BRICKWALL001A")
+        m.add_overlay(
+            "SIGNS/HAZARD_YELLOW001",
+            (256.0, 0.0, 96.0),
+            basis_u=(0.0, 1.0, 0.0),
+            basis_v=(0.0, 0.0, -1.0),
+            basis_normal=(-1.0, 0.0, 0.0),
+            half_u=32.0,
+            half_v=32.0,
+            target_brushes=[wall],
+        )
+        m.vmf.entities.append(
+            Entity(
+                classname="func_door_rotating",
+                properties={"targetname": "rot_a", "origin": "128 0 48"},
+                brushes=[Brush.box((124, -32, 0), (132, 32, 96), material="METAL/METALDOOR001")],
+            )
+        )
+        m.vmf.entities.append(
+            Entity(
+                classname="env_sprite",
+                properties={
+                    "origin": "240 0 140",
+                    "model": "sprites/light_glow03.vmt",
+                    "rendercolor": "255 220 140",
+                    "renderamt": "200",
+                    "scale": "0.8",
+                },
+            )
+        )
+        m.vmf.entities.append(
+            Entity(
+                classname="point_spotlight",
+                properties={
+                    "origin": "240 -64 160",
+                    "angles": "55 180 0",
+                    "spotlightlength": "220",
+                    "spotlightwidth": "48",
+                    "rendercolor": "160 220 255",
+                },
+            )
+        )
+        m.add_rope((-128, 0, 200), (128, 0, 200), slack=120.0, width=6.0)
+        vmf = m.build()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vmf_path = Path(tmp) / "wave2_unit.vmf"
+            vmf_path.write_text(vmf.to_vmf_text(), encoding="utf-8")
+            scene = build_preview_scene(vmf_path, include_prop_meshes=False, include_textures=False)
+
+        self.assertEqual(len(scene.overlays), 1)
+        self.assertEqual(scene.overlays[0]["material"], "SIGNS/HAZARD_YELLOW001")
+        self.assertEqual(len(scene.sprites), 1)
+        self.assertEqual(scene.sprites[0]["material"], "SPRITES/LIGHT_GLOW03")
+        self.assertEqual(len(scene.beams), 1)
+        self.assertEqual(scene.beams[0]["kind"], "spotlight")
+        self.assertLess(scene.beams[0]["dir"][2], -0.5)  # +55 pitch points downward (-Z)
+        self.assertEqual(len(scene.ropes), 1)
+        self.assertAlmostEqual(scene.ropes[0]["width"], 6.0, places=2)
+        world_mats = {f["material"] for b in scene.brushes if b["category"] == "world" for f in b["faces"]}
+        self.assertIn("METAL/METALDOOR001", world_mats)
+
+        # VMF pre-compile displacement subdivision + 3D skybox + env_lightglow fade extraction
+        m2 = MapBuilder()
+        m2.add_skybox_shell((-512, -512, -64), (512, 512, 384))
+        m2.add_team_spawn("blu", (-256, 0, 16))
+        m2.add_displacement_patch(
+            (-128, -128, -16),
+            (128, 128, 0),
+            "NATURE/BLENDGROUNDTOGRASS007",
+            height_fn=lambda x, y: 12.0,
+            alpha_fn=lambda x, y: 200.0 if y > 0 else 20.0,
+            power=2,
+        )
+        m2.add_skybox_shell((2048, -256, -64), (2560, 256, 256))
+        m2.vmf.entities.append(
+            Entity(
+                classname="sky_camera",
+                properties={"origin": "2304 0 0", "scale": "16", "fogenable": "1", "fogcolor": "178 198 214", "fogstart": "1200", "fogend": "6000", "fogmaxdensity": "0.5"},
+            )
+        )
+        m2.add_box((2380, 60, -48), (2420, 100, 96), material="BRICK/BRICKWALL001A")
+        m2.vmf.entities.append(
+            Entity(
+                classname="env_lightglow",
+                properties={"origin": "0 0 120", "rendercolor": "255 200 120", "HorizontalGlowSize": "36", "MinDist": "24", "MaxDist": "300", "OuterMaxDist": "900"},
+            )
+        )
+        with tempfile.TemporaryDirectory() as tmp2:
+            p2 = Path(tmp2) / "vmf_disp_sky3d.vmf"
+            p2.write_text(m2.build().to_vmf_text(), encoding="utf-8")
+            sc2 = build_preview_scene(p2, include_prop_meshes=False, include_textures=False)
+        self.assertEqual(len(sc2.bsp_world_tri_mats), 32)  # power=2 -> 4x4x2 = 32 triangles
+        self.assertGreater(max(sc2.bsp_world_alphas), 0.7)
+        self.assertIsNotNone(sc2.sky3d)
+        self.assertTrue(sc2.sky3d["fog"]["enabled"])
+        self.assertGreater(len(sc2.sky3d_world_tri_mats), 0)
+        self.assertLess(sc2.bounds_max[0], 1000.0)  # 3D skybox excluded from playable bounds
+        glows = [b for b in sc2.beams if b["kind"] == "glow"]
+        self.assertEqual(len(glows), 1)
+        self.assertEqual(glows[0]["mindist"], 24.0)
+        self.assertEqual(glows[0]["outermaxdist"], 900.0)
+
+    def test_compiled_bsp_ambient_cubes_sky3d_blends_and_atlas_capacity(self) -> None:
+        from tf2_forge.config import find_tf2_install
+        from tf2_forge.preview.bsp_scene import extract_bsp_preview_geometry
+
+        parity_bsp = Path("build/parity_neon_showcase/parity_neon_showcase.bsp")
+        if parity_bsp.exists():
+            b = extract_bsp_preview_geometry(parity_bsp)
+            self.assertIsNotNone(b["sky3d"])
+            self.assertGreater(len(b["sky3d_tri_mats"]), 0)
+            self.assertGreaterEqual(len(b["overlays"]), 1)
+            self.assertGreater(max(b["world_alphas_flat"]), 0.5)
+            self.assertIsNotNone(b["lightmap"])
+            self.assertEqual(b["lightmap"]["overflow_count"], 0)
+            dyns = [e for e in b["raw_entities"] if e["classname"] == "prop_dynamic"]
+            self.assertGreaterEqual(len(dyns), 4)
+            for d in dyns:
+                self.assertEqual(len(d["ambient_cube"]), 18)
+                self.assertIn(d["sun_vis"], (0.0, 1.0))
+
+        try:
+            install = find_tf2_install()
+        except Exception:
+            return
+        upward = install.tf_dir / "maps" / "pl_upward.bsp"
+        if upward.exists():
+            ub = extract_bsp_preview_geometry(upward)
+            self.assertIsNotNone(ub["lightmap"])
+            self.assertEqual(ub["lightmap"]["overflow_count"], 0)
+            self.assertGreater(len(ub["overlays"]), 100)
+            self.assertIsNotNone(ub["sky3d"])
+            self.assertTrue(ub["sky3d"]["fog"]["enabled"])
+            self.assertGreater(len(ub["sky3d_tri_mats"]), 0)
+            self.assertGreaterEqual(len(ub["sky3d_static_props"]), 55)
+            # Playable bounds must stay tight (never polluted by remote out-of-bounds rooms)
+            self.assertGreater(ub["bounds_min"][0], -5000.0)
+            self.assertGreater(ub["bounds_min"][2], -3000.0)
+            self.assertLess(ub["bounds_max"][0], 5500.0)
+
+    def test_round5_texlights_packing_nz_zero_cache_invalidation_and_metered_rows(self) -> None:
+        import base64 as _b64
+        import math as _math
+        from tf2_forge.preview.scene import PreviewScene
+        from tf2_forge.preview.vmf_lightmap import _compute_vmf_bake_hash, _extract_texlights, parse_texlights
+
+        # 1. Texlights parser & VRAD surface-light intensity formula
+        table = parse_texlights("lights/white001 255 255 255 500 // comment\nforcetextureshadow props/foo.mdl\n")
+        self.assertIn("lights/white001", table)
+        self.assertNotIn("forcetextureshadow", table)
+        self.assertAlmostEqual(table["lights/white001"][0], 500.0 / 255.0, places=4)
+        sample_brush = [
+            {
+                "category": "world",
+                "faces": [
+                    {
+                        "material": "LIGHTS/WHITE001",
+                        "normal": [0.0, 0.0, -1.0],
+                        "uaxis": [1, 0, 0, 0, 0.25],
+                        "vaxis": [0, 1, 0, 0, 0.25],
+                        "verts": [[0, 0, 128], [128, 0, 128], [128, 32, 128], [0, 32, 128]],
+                    }
+                ],
+            }
+        ]
+        tlights = _extract_texlights(sample_brush, {"LIGHTS/WHITE001": {"orig_width": 64, "orig_height": 64}}, table, chop=64.0)
+        # 128x32 face chops into two 64x32 cells (area=2048 each), k_tex = 1 / (0.25*0.25*64*64) = 1/256
+        self.assertEqual(len(tlights), 2)
+        expected_i = (500.0 / 255.0) * 2048.0 / (0.25 * 0.25 * 64.0 * 64.0)
+        self.assertAlmostEqual(tlights[0]["color_lin"][0], expected_i, places=3)
+
+        # 2. Compact binary packing preserves vertical-wall nz=0 normals & separates differing bodygroup geometry via CRC
+        verts = []
+        for i in range(60):
+            verts.extend([float(i), 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.5, 0.5])  # vertical wall: nx=1, ny=0, nz=0!
+        mesh_a = {
+            "model_path": "models/test/prop.mdl",
+            "positions": [float(i) for i in range(300)],
+            "normals": [1.0, 0.0, 0.0] * 100,
+            "uvs": [0.5, 0.5] * 100,
+            "indices": [i % 100 for i in range(300)],
+            "submeshes": [],
+            "vertex_count": 100,
+            "triangle_count": 100,
+            "has_mesh": True,
+        }
+        mesh_b_same = dict(mesh_a)
+        mesh_c_diff_body = dict(mesh_a, positions=[float(i + 1) for i in range(300)])
+        sc = PreviewScene(
+            map_name="pack_test",
+            source_path=None,
+            skyname="sky_tf2_04",
+            bounds_min=(0, 0, 0),
+            bounds_max=(100, 100, 100),
+            brushes=[],
+            entities=[],
+            entity_io=[],
+            payload_track=[],
+            sightlines=[],
+            prop_meshes={"a": mesh_a, "b": mesh_b_same, "c": mesh_c_diff_body},
+            nav=None,
+            diagnostics=[],
+            camera_presets=[],
+            bsp_world_verts=verts,
+        )
+        d = sc.to_dict()
+        pack = d["bsp_world_verts_pack"]
+        nrm_bytes = _b64.b64decode(pack["nrm_i8_b64"])
+        nx0, ny0, nz0 = struct.unpack_from("<bbb", nrm_bytes, 0)
+        self.assertEqual((nx0, ny0, nz0), (127, 0, 0))
+        self.assertEqual(d["prop_meshes"]["b"].get("geom_ref"), "a")
+        self.assertNotIn("geom_ref", d["prop_meshes"]["c"])  # different geometry despite equal counts!
+        self.assertIn("uvs_f16_b64", d["prop_meshes"]["a"])
+
+        # 3. VMF bake cache invalidates when ramp flips inside same AABB or displacement vertices change
+        b1 = [{"category": "world", "mins": [0, 0, 0], "maxs": [64, 64, 64], "faces": [{"material": "M", "verts": [[0, 0, 0], [64, 0, 0], [64, 64, 64]]}]}]
+        b2 = [{"category": "world", "mins": [0, 0, 0], "maxs": [64, 64, 64], "faces": [{"material": "M", "verts": [[0, 0, 64], [64, 0, 0], [64, 64, 0]]}]}]
+        h1 = _compute_vmf_bake_hash(b1, [0.0] * 27, None, [], {}, [], [], [], [], {}, {})
+        h2 = _compute_vmf_bake_hash(b2, [0.0] * 27, None, [], {}, [], [], [], [], {}, {})
+        h3 = _compute_vmf_bake_hash(b1, [0.0] * 26 + [12.0], None, [], {}, [], [], [], [], {}, {})
+        self.assertNotEqual(h1, h2)
+        self.assertNotEqual(h1, h3)
+
+        # 4. Studio top-down vs WebGL bottom-up metered row sets match exact count & symmetry
+        exp_h = 45
+        st_y0, st_y1 = int(exp_h * 0.075), int(exp_h * 0.925)
+        gl_y0, gl_y1 = exp_h - _math.floor(exp_h * 0.925), exp_h - _math.floor(exp_h * 0.075)
+        self.assertEqual(st_y1 - st_y0, gl_y1 - gl_y0)
+        # Converting WebGL bottom-up row `y` to top-down `exp_h - 1 - y` maps `[gl_y0, gl_y1)` onto `[st_y0, st_y1)`!
+        self.assertEqual({exp_h - 1 - y for y in range(gl_y0, gl_y1)}, set(range(st_y0, st_y1)))
+
+        # 5. 2x2 adjacent power-3 displacement tiles stay separate (each 9x9, not merged into 16x16)
+        m = MapBuilder()
+        m.add_skybox_shell((-512, -512, -64), (512, 512, 384))
+        m.add_sun()
+        for ox in (-256, 0):
+            for oy in (-256, 0):
+                m.add_displacement_patch((ox, oy, -16), (ox + 256, oy + 256, 0), "NATURE/BLENDGROUNDTOGRASS007", height_fn=lambda x, y: 8.0, power=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            vp = Path(tmp) / "disp_2x2.vmf"
+            vp.write_text(m.build().to_vmf_text(), encoding="utf-8")
+            sc_d = build_preview_scene(vp, include_prop_meshes=False, include_textures=True)
+        # 4 tiles * 8*8*2 = 512 triangles -> 512*3 = 1536 vertices -> 3072 LUV floats
+        self.assertEqual(len(sc_d.bsp_world_tri_mats), 512)
+        if sc_d.lightmap is not None:
+            self.assertEqual(len(sc_d.bsp_world_luvs), 3072)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,9 @@ def fingerprint(install: TF2Install, *, tools=()) -> str:
     if tools:
         sources += [package / "maps" / "compiler.py"]
     else:
-        sources += sorted(p for p in (package / "studio").glob("*.py") if p.name != "walk.py")
+        sources += [package / "render_material.py"] + sorted(
+            p for p in (package / "studio").glob("*.py") if p.name != "walk.py"
+        )
     for src in sources:
         key.update(src.name.encode())
         key.update(src.read_bytes())
