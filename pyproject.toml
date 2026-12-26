@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+studio = ["numpy>=1.26", "scipy>=1.11", "Pillow>=10.1", "moderngl>=5.10"]
+
 [project.scripts]
 tf2-forge = "tf2_forge.cli:main"
 
@@ -17,4 +20,4 @@ tf2-forge = "tf2_forge.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-tf2_forge = ["preview/*.html"]
+tf2_forge = ["preview/*.html", "server/*.nut"]

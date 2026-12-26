@@ -9,6 +9,7 @@ already-installed map is never truncated if TF2 is still releasing the handle.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -242,12 +243,39 @@ def launch_or_reload_map(
     rcon_password: str | None = None,
     rcon_port: int = 27015,
     reload_timeout: float = 6.0,
+    experiment_cfg: str | None = None,
 ) -> LaunchResult:
     """Launch TF2 into `map_name`, or hot-reload via `-hijack` if TF2 is already running."""
     exe = tf2_executable(install)
     dest_bsp = install.maps_dir / f"{map_name}.bsp"
     running = is_tf2_running()
     diagnostics: list[Diagnostic] = []
+
+    if experiment_cfg is not None:
+        # The caller holds the shared session lock. Use a disposable local map
+        # name and config, avoiding the normal play setup and persistent binds.
+        if not re.fullmatch(r"pl_forge_probe_[a-f0-9]{16}", map_name) or not re.fullmatch(
+            r"pl_forge_probe_[a-f0-9]{16}\.cfg", experiment_cfg
+        ) or experiment_cfg != map_name + ".cfg" or compiled_bsp is None:
+            raise ValueError("Invalid local experiment plan")
+        if not dest_bsp.exists():
+            safe_install_bsp(compiled_bsp, dest_bsp)
+        else:
+            from tf2_forge.audit.evidence import digest
+            if digest(dest_bsp) != digest(compiled_bsp):
+                raise ValueError("Refusing to replace another map at the probe destination")
+        # The server executes cfg/<map>.cfg after creating the script VM.
+        # An explicit +exec can race ahead of the map change.
+        args = ["+sv_lan", "1", "+map", map_name]
+        if running:
+            cmd = [str(exe), "-game", "tf", "-hijack", "+disconnect", *args]
+            subprocess.run(cmd, capture_output=True, check=True, timeout=15)
+        else:
+            steam = steam_executable(install)
+            app = [str(steam), "-applaunch", TF2_STEAM_APP_ID] if steam else [str(exe), "-game", "tf"]
+            cmd = [*app, "-novid", "-nojoy", "-condebug", "-console", "-windowed", "+ip", "127.0.0.1", *args]
+            subprocess.Popen(cmd, cwd=str(steam.parent if steam else install.root))
+        return LaunchResult(True, "reloaded" if running else "launched", map_name, dest_bsp, cmd)
 
     if running and compiled_bsp is not None:
         from tf2_forge.server.capture import tf2_hijack_lock

@@ -16,6 +16,7 @@ from tf2_forge.config import TF2Install, find_tf2_install
 from tf2_forge.maps.builder import load_map_script
 from tf2_forge.maps.compiler import CompileProfile, compile_map
 from tf2_forge.maps.validate import (
+    SKYBOX_SUFFIXES,
     Diagnostic,
     validate_vmf_assets,
     validate_vmf_structure,
@@ -189,16 +190,26 @@ def cmd_assets_stats(args: argparse.Namespace) -> int:
 def cmd_assets_search(args: argparse.Namespace) -> int:
     limit = _normalize_limit(args.limit)
     _, catalog, elapsed = _load_catalog(args)
+    skyboxes = args.kind == "skybox"
     results, total = catalog.search(
         args.query,
-        kind=args.kind,
+        kind="material" if skyboxes else args.kind,
         ext=args.ext,
-        prefix=args.prefix,
+        prefix=(args.prefix or "materials/skybox/") if skyboxes else args.prefix,
         source=args.source,
         shader=args.shader,
         use_regex=args.regex,
-        limit=limit,
+        limit=None if skyboxes else limit,
     )
+    if skyboxes:
+        # Show one representative VMT per usable six-sided sky.
+        results = [
+            item for item in results
+            if item.path.lower().startswith("materials/skybox/") and item.path.lower().endswith("ft.vmt")
+            and all(catalog.get(item.path[:-6] + face + ".vmt") for face in SKYBOX_SUFFIXES)
+        ]
+        total = len(results)
+        results = results[:limit]
 
     if args.json:
         payload = {
@@ -208,6 +219,7 @@ def cmd_assets_search(args: argparse.Namespace) -> int:
             "results": [
                 {
                     "path": r.path,
+                    **({"skyname": r.path.split("/")[-1][:-6]} if skyboxes else {}),
                     "kind": r.kind,
                     "extension": r.extension,
                     "size": r.size,
@@ -224,7 +236,10 @@ def cmd_assets_search(args: argparse.Namespace) -> int:
         return 0
 
     for item in results:
-        print(f"{item.kind:<10} {format_bytes(item.size):>10}  {item.path}")
+        if skyboxes:
+            print(item.path.split("/")[-1][:-6])
+        else:
+            print(f"{item.kind:<10} {format_bytes(item.size):>10}  {item.path}")
 
     shown = len(results)
     if total > shown:
@@ -1519,7 +1534,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_search = assets_sub.add_parser("search", help="Search assets by keywords, glob, or regex.")
     p_search.add_argument("query", nargs="?", default="", help="Keywords, glob, or regex pattern.")
-    p_search.add_argument("--kind", choices=VALID_KINDS, help="Filter by asset kind.")
+    p_search.add_argument("--kind", choices=(*VALID_KINDS, "skybox"), help="Filter by kind, or list complete skyboxes.")
     p_search.add_argument("--ext", help="Filter by file extension (e.g. mdl, vmt, vtf, wav).")
     p_search.add_argument("--prefix", help="Filter by virtual path prefix (e.g. models/props_2fort).")
     p_search.add_argument("--source", help="Filter by mount source (e.g. tf2_misc, hl2, custom).")
@@ -1601,6 +1616,8 @@ def build_parser() -> argparse.ArgumentParser:
     # `tf2-forge maps ...`
     p_maps = subparsers.add_parser("maps", help="Validate and compile programmatic TF2 maps.")
     maps_sub = p_maps.add_subparsers(dest="maps_command", required=True)
+    from tf2_forge.studio_cli import register
+    register(maps_sub, assets_sub)
 
     p_mlist = maps_sub.add_parser("list", help="List map scripts (.py) and .vmf files.")
     p_mlist.add_argument("--dir", default="maps", help="Directory to scan (default: maps).")

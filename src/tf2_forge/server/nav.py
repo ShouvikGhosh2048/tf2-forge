@@ -544,6 +544,8 @@ def _generate_via_rcon(
         with RCONClient(host=rcon_host, port=rcon_port, password=rcon_password, timeout=10.0) as client:
             client.execute("sv_cheats 1")
             client.execute("tf_bot_quota 0")
+            client.execute("tf_bot_kick all")
+            client.execute("bot_kick all")
             if incremental:
                 client.execute("nav_generate_incremental")
                 client.execute("nav_analyze")
@@ -693,6 +695,8 @@ def _generate_via_hijack(
                 gen_cmds = [
                     "sv_cheats 1",
                     "tf_bot_quota 0",
+                    "tf_bot_kick all",
+                    "bot_kick all",
                     "nav_generate_incremental",
                     "nav_analyze",
                     "nav_save",
@@ -701,6 +705,8 @@ def _generate_via_hijack(
                 gen_cmds = [
                     "sv_cheats 1",
                     "tf_bot_quota 0",
+                    "tf_bot_kick all",
+                    "bot_kick all",
                     "nav_generate",
                 ]
             cfgs.append(_send_hijack_cfg(install, gen_cmds))

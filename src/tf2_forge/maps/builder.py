@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 import math
 import sys
@@ -334,6 +335,28 @@ class MapBuilder:
                 },
             )
         )
+
+    def add_fog(
+        self,
+        *,
+        origin: Vec3,
+        color: tuple[int, int, int],
+        start: float,
+        end: float,
+        density: float = 1.0,
+        name: str = "map_fog",
+    ) -> Entity:
+        """Add distance fog without clipping geometry at the fog end."""
+        if not 0 <= start < end or not math.isfinite(end) or not 0 <= density <= 1:
+            raise ValueError("Fog requires 0 <= start < end and 0 <= density <= 1.")
+        if len(color) != 3 or any(not isinstance(c, int) or not 0 <= c <= 255 for c in color):
+            raise ValueError("Use an RGB triple of integers in [0, 255].")
+        rgb = " ".join(map(str, color))
+        return self.vmf.add_entity(Entity("env_fog_controller", properties={
+            "targetname": name, "origin": _fmt_vec3(origin), "fogenable": "1", "fogblend": "0",
+            "fogcolor": rgb, "fogcolor2": rgb, "fogstart": _fmt_num(start), "fogend": _fmt_num(end),
+            "fogmaxdensity": _fmt_num(density), "farz": "-1",
+        }))
 
     def add_light(
         self,
@@ -2431,20 +2454,47 @@ class MapBuilder:
         return self.vmf
 
 
+class _MapSource(importlib.machinery.SourceFileLoader):
+    """Read source even for a same-size edit within the .pyc timestamp granularity."""
+
+    def get_code(self, fullname):
+        return self.source_to_code(self.get_data(self.path), self.path)
+
+
+class _MapParts:
+    def __init__(self, namespace):
+        self.prefix = namespace + "."
+
+    def find_spec(self, fullname, path, target=None):
+        if not fullname.startswith(self.prefix):
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+        if spec and isinstance(spec.loader, importlib.machinery.SourceFileLoader):
+            spec.loader = _MapSource(fullname, spec.origin)
+        return spec
+
+
 def load_map_script(script_path: str | Path) -> VMFMap:
     """Load a Python map script and invoke its required `build() -> VMFMap` entry point."""
     path = Path(script_path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Map script not found: {path}")
 
-    module_name = f"tf2_forge_user_map_{path.stem}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
+    # Load each map as a private package. A map may import .<name>_parts
+    # without adding the user's map directory to the process search path.
+    from uuid import uuid4
+
+    module_name = f"tf2_forge_user_map_{uuid4().hex}"
+    spec = importlib.util.spec_from_file_location(
+        module_name, path, loader=_MapSource(module_name, str(path)), submodule_search_locations=[str(path.parent)]
+    )
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Could not load Python module from: {path}")
 
     module = importlib.util.module_from_spec(spec)
-    prev_module = sys.modules.get(module_name)
     sys.modules[module_name] = module
+    parts = _MapParts(module_name)
+    sys.meta_path.insert(0, parts)
     try:
         spec.loader.exec_module(module)
 
@@ -2456,10 +2506,10 @@ def load_map_script(script_path: str | Path) -> VMFMap:
 
         result = build_fn()
     finally:
-        if prev_module is None:
-            sys.modules.pop(module_name, None)
-        else:
-            sys.modules[module_name] = prev_module
+        sys.meta_path.remove(parts)
+        for key in tuple(sys.modules):
+            if key == module_name or key.startswith(module_name + "."):
+                sys.modules.pop(key, None)
     if isinstance(result, MapBuilder):
         return result.build()
     if isinstance(result, VMFMap):

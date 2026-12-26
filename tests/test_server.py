@@ -299,6 +299,8 @@ class TestNavInspectionAndStateMachine(unittest.TestCase):
 
             def _fake_send(_install: TF2Install, cmds: list[str]) -> Path:
                 if "nav_generate" in cmds:
+                    for command in ("tf_bot_quota 0", "tf_bot_kick all", "bot_kick all"):
+                        self.assertLess(cmds.index(command), cmds.index("nav_generate"))
                     with log_path.open("a", encoding="utf-8") as f:
                         f.write("Sampling walkable space...\nCreating navigation areas...\nAnalyzing...\n")
                         f.write("Navigation map 'maps/koth_test.nav' saved.\n")

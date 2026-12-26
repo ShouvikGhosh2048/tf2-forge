@@ -10,6 +10,25 @@ python -m venv .venv
 pip install -e .
 ```
 
+## Make a map with one agent
+
+For the full workflow, run `python -m pip install -e ".[studio]"` in the activated environment. The core package still works without these extras. Offline review uses your installed TF2 assets and an OpenGL context. The compiler needs the local Source tools.
+
+Give Neon a brief like this, replacing the site and scope with your own.
+
+> Use tf2-map-workflow and tf2-payload-maps to build an original two-point Payload map around a flooded dry mill. Make the wheel pit change how both teams approach the second fight. Study two relevant shipped fights, design the site before looking at example code, then build and light it. Compare the weakest player view before and after a structural revision. Run the deep checks and finish a playtest candidate. Show the views, report and remaining playtest questions. Stay offline.
+
+For an available local testing session, replace the last sentence with “Run the assisted round and unassisted bot opening in TF2 on that exact build.” This will take over the local game. See the [live procedure](.agents/skills/tf2-map-workflow/references/live.md).
+
+The [workflow](.agents/skills/tf2-map-workflow/SKILL.md) covers commands and evidence. The [Payload design guide](.agents/skills/tf2-payload-maps/SKILL.md) teaches how to choose a site, read a fight and revise a weak view. The [construction kit](docs/map-kit.md) handles repeated geometry and stage wiring. [Workflow notes](docs/map-workflow.md) explain which checks to run, what they miss and how the live experiments informed them.
+
+Try a short cycle with the two-point mechanics course. Open the files listed in the review result.
+
+```powershell
+tf2-forge maps check maps/pl_forge_quarry.py --profile fast --deep --brief --json
+tf2-forge maps review build/checks/pl_forge_quarry/fast/latest.json --preset all --brief --json
+```
+
 ## Asset & VPK Explorer (`#1`)
 
 Reads directly from your local TF2 `*_dir.vpk` archives (plus `hl2/` shared VPKs, `tf/maps/`, and `tf/custom/`) with no static JSON cache needed.

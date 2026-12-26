@@ -42,6 +42,47 @@ class Diagnostic:
         return out
 
 
+def validate_payload_round_spawns(entities) -> list[Diagnostic]:
+    """Check the initial team bindings used by a named CP round, in VMF or BSP.
+
+    A watcher and a master alone work with enabled team spawns. Adding a
+    team_control_point_round changes how TF2 selects the starting groups.
+    Later rooms can still be brought up via normal capture I/O.
+    """
+    rounds = []
+    spawns = []
+    payload = False
+    for classname, properties in entities:
+        if classname == "team_train_watcher":
+            payload = True
+        elif classname == "team_control_point_round":
+            rounds.append(properties.get("targetname", "").strip())
+        elif classname == "info_player_teamspawn":
+            props = {k.lower(): str(v).strip().lower() for k, v in properties.items()}
+            if props.get("matchsummary", "0") in ("0", ""):
+                spawns.append(props)
+    if not payload or not rounds:
+        return []
+    issues = []
+    for name in rounds:
+        for label, key in (("RED", "round_redspawn"), ("BLU", "round_bluespawn")):
+            if name and any(s.get(key, "") == name.lower() for s in spawns):
+                continue
+            # Associated CPs and complex multi-stage round logic can provide
+            # a different activation path. Require a live check in those cases.
+            alternative = len(rounds) != 1 or any(s.get("controlpoint") for s in spawns)
+            issues.append(Diagnostic(
+                code="payload.round_spawn_binding",
+                severity="warning" if alternative else "error",
+                message=f"{label} has no starting spawn bound to team_control_point_round "
+                        f"'{name or '(unnamed)'}' via {key}. TF2 may fall back to the same slot for both teams.",
+                next_action=f"Set {key} on {label}'s initial slots to the round targetname. "
+                            "For single-stage Payload with capture-driven spawns, omit the round entity. "
+                            "Confirm actual team positions with maps smoke.",
+            ))
+    return issues
+
+
 def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
     """Run cheap, always-on structural validation on a `VMFMap`.
 
@@ -53,7 +94,7 @@ def validate_vmf_structure(vmf: VMFMap) -> list[Diagnostic]:
     - Entity integrity (at least one `info_player_teamspawn`, KOTH/resupply targetname links)
     """
     vmf.assign_ids()
-    diagnostics: list[Diagnostic] = []
+    diagnostics = validate_payload_round_spawns((e.classname, e.properties) for e in vmf.entities)
 
     if not vmf.world_brushes:
         diagnostics.append(
